@@ -40,23 +40,26 @@ function findWeihudaTarget(image) {
   if (!image || image.width <= 0 || image.height / image.width < 2 || image.height / image.width > 2.3) {
     return { state: "UNKNOWN", detail: "unsupported-weihuda-screen-geometry" };
   }
-  // Either Today or Tomorrow may be selected. Neither the weekday nor the
-  // course-tab selection is a fixed page identity. Retain the bottom tab and
-  // the sign-card surroundings so other blue WeChat pages are rejected.
-  const samples = [[390, 990], [800, 990], [179, 2980], [100, 540], [1350, 740],
+  // Courses can have Today/Tomorrow tabs or go straight into a day's list.
+  // Never inspect that variable content. The selected day in the seven-day
+  // header, bottom tab and sign-card surroundings identify the stable page.
+  const samples = [[179, 2980], [100, 540], [1350, 740],
     [1100, 620], [1310, 690]].map(function (point) { return rgb(image, point[0], point[1]); });
   const blue = { r: 76, g: 138, b: 198 };
-  const signature = (near(samples[0], blue, 32) || near(samples[1], blue, 32)) &&
-    near(samples[2], blue, 32) && near(samples[3], { r: 249, g: 249, b: 249 }, 6) &&
-    near(samples[4], { r: 255, g: 255, b: 255 }, 5);
+  const white = { r: 255, g: 255, b: 255 };
+  const days = [130, 330, 525, 720, 915, 1110, 1300].map(function (x) { return rgb(image, x, 430); });
+  const weekReady = days.filter(function (value) { return near(value, blue, 32); }).length === 1 &&
+    days.filter(function (value) { return near(value, white, 5); }).length === 6;
+  const signature = weekReady && near(samples[0], blue, 32) &&
+    near(samples[1], { r: 249, g: 249, b: 249 }, 6) && near(samples[2], white, 5);
   if (!signature) return { state: "UNKNOWN", detail: "page-signature:" + describe(samples) };
-  if (near(samples[5], blue, 32) && near(samples[6], blue, 32)) {
+  if (near(samples[3], blue, 32) && near(samples[4], blue, 32)) {
     return { state: "NOT_COMPLETED", detail: "visual-blue-sign-button", x: 1180, y: 655 };
   }
   // The old tolerance also accepted pure white, incorrectly treating a blank
   // loading button as completed. Require a real disabled background.
   const gray = { r: 237, g: 239, b: 241 };
-  if (near(samples[5], gray, 10) && near(samples[6], gray, 10)) {
+  if (near(samples[3], gray, 10) && near(samples[4], gray, 10)) {
     return { state: "COMPLETED_TODAY", detail: "visual-gray-signed-button", x: 1180, y: 655 };
   }
   return { state: "UNKNOWN", detail: "sign-color:" + describe(samples) };

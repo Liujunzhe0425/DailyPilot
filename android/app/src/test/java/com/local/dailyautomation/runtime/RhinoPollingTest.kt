@@ -26,6 +26,37 @@ class RhinoPollingTest {
         }
     }
 
+    @Test fun `weihuda accepts every weekday without reading variable course content`() {
+        assertEquals((0..6).joinToString("|") { "NOT_COMPLETED:COMPLETED_TODAY:24" }, evaluate("vision", """
+            var colors = {
+                red: function(n) { return (n >>> 16) & 255; },
+                green: function(n) { return (n >>> 8) & 255; },
+                blue: function(n) { return n & 255; }
+            };
+            var selectedDay = 0;
+            var signed = false;
+            var reads = 0;
+            var image = { width: 1440, height: 3120, pixel: function(x, y) {
+                reads += 1;
+                if (y >= 780 && y < 2850) throw new Error('course content must not be read');
+                if (y === 430 && x === [130,330,525,720,915,1110,1300][selectedDay]) return 0x4c8ac6;
+                if (x === 179 && y === 2980) return 0x4c8ac6;
+                if (x === 100 && y === 540) return 0xf9f9f9;
+                if ((x === 1100 && y === 620) || (x === 1310 && y === 690)) return signed ? 0xedeff1 : 0x4c8ac6;
+                return 0xffffff;
+            } };
+        """, """
+            [0,1,2,3,4,5,6].map(function(day) {
+                selectedDay = day;
+                reads = 0;
+                signed = false;
+                var before = findWeihudaTarget(image).state;
+                signed = true;
+                return before + ':' + findWeihudaTarget(image).state + ':' + reads;
+            }).join('|');
+        """))
+    }
+
     @Test fun `visual postcondition reads later probes and exits immediately on success`() {
         assertEquals("COMPLETED_TODAY:500:3", evaluate("vision", "", """
             var calls = 0;

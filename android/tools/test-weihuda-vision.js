@@ -19,6 +19,7 @@ const gray = packed([237, 239, 241]);
 
 function fixture(tab, state) {
   return { width: 1440, height: 3200, pixel: function (x, y) {
+    if (x === 330 && y === 430 && tab !== "none") return blue;
     if (y === 990 && ((x === 390 && tab === "today") || (x === 800 && tab === "tomorrow"))) return blue;
     if (x >= 178 && x <= 180 && y === 2980) return blue;
     if (x === 100 && y === 540) return packed([249, 249, 249]);
@@ -40,6 +41,36 @@ const cropped = { width: 1440, height: 3120, pixel: available.pixel };
 assert.strictEqual(vision.findWeihudaTarget(cropped).state, "NOT_COMPLETED");
 const half = { width: 720, height: 1600, pixel: function (x, y) { return available.pixel(x * 2, y * 2); } };
 assert.strictEqual(vision.findWeihudaTarget(half).state, "NOT_COMPLETED");
+
+// Replay the actual failure mode without depending on course names, count,
+// card colors or the optional Today/Tomorrow controls. Each weekday works.
+const dayXs = [130, 330, 525, 720, 915, 1110, 1300];
+function weeklyFixture(day, state, courseColor) {
+  const base = fixture("none", state);
+  return { width: 1440, height: 3200, pixel: function (x, y) {
+    if (y === 430 && x === dayXs[day]) return blue;
+    if (y >= 780 && y < 2850) return courseColor;
+    return base.pixel(x, y);
+  } };
+}
+dayXs.forEach(function (_, day) {
+  [white, packed([250, 251, 251]), packed([117, 117, 117]), blue].forEach(function (courseColor) {
+    assert.strictEqual(vision.findWeihudaTarget(weeklyFixture(day, "available", courseColor)).state, "NOT_COMPLETED");
+    assert.strictEqual(vision.findWeihudaTarget(weeklyFixture(day, "claimed", courseColor)).state, "COMPLETED_TODAY");
+    assert.strictEqual(vision.findWeihudaTarget(weeklyFixture(day, "blank", courseColor)).state, "UNKNOWN");
+  });
+});
+const week = weeklyFixture(6, "available", white);
+assert.strictEqual(vision.findWeihudaTarget({ width: 720, height: 1560, pixel: function (x, y) {
+  return week.pixel(x * 2, y * 2);
+} }).state, "NOT_COMPLETED");
+[[330, 430], [179, 2980], [100, 540], [1350, 740], [1310, 690]].forEach(function (badPoint) {
+  const invalid = { width: 1440, height: 3200, pixel: function (x, y) {
+    if (x === badPoint[0] && y === badPoint[1]) return packed([0, 0, 0]);
+    return week.pixel(x, y);
+  } };
+  assert.strictEqual(vision.findWeihudaTarget(invalid).state, "UNKNOWN");
+});
 
 let image = available;
 let now = 0;
@@ -119,4 +150,4 @@ try {
   } });
   assert.strictEqual(target.state, flag === "--available" ? "NOT_COMPLETED" : "COMPLETED_TODAY", target.detail);
 });
-console.log("Weihuda Today/Tomorrow, loading and safe click: PASS");
+console.log("Weihuda weekdays, variable courses, loading and safe click: PASS");
