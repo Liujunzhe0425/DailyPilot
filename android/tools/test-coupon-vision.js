@@ -107,6 +107,49 @@ const withoutHeader = { width: 1440, height: 3200, pixel: function (x, y) {
 assert.strictEqual(vision.findCouponTarget(withoutHeader).state, "UNKNOWN");
 assert.strictEqual(vision.findCouponTarget(resized(compact, 3200, 1440)).state, "UNKNOWN");
 
+function refreshedCouponPage(state, offsetY, overlay) {
+  const offset = offsetY || 0;
+  return { width: 1440, height: 3200, pixel: function (x, y) {
+    if (x === 100 && y === 150) return packed(88, 190, 106);
+    if (x === 720 && y === 630) return packed(222, 230, 225);
+    if (overlay && x >= 1240 && y >= 1550 && y <= 1810) return packed(0, 0, 245);
+    // Shopping card has green artwork and a yellow button, but no daily-card
+    // divider. Neither this card nor the second generic claim is actionable.
+    if (x >= 112 && x <= 417 && y >= 1220 && y <= 1430) return packed(95, 203, 117);
+    if (x >= 1075 && x <= 1335 && y >= 1270 && y <= 1380) return packed(253, 243, 199);
+    if (state !== "task-only" && x >= 105 && x <= 360 && y >= 1630 + offset && y <= 1780 + offset) {
+      return packed(95, 203, 117);
+    }
+    if (y >= 1853 + offset && y <= 1854 + offset && x >= 105 && x <= 1335 && state !== "no-divider") return packed(217, 217, 217);
+    if (x >= 1075 && x <= 1335 && Math.abs(y - 1705 - offset) <= 55) {
+      if (state === "claimed" && x >= 1140 && x <= 1260 && Math.abs(y - 1705 - offset) <= 15) return packed(170, 170, 170);
+      if (state === "claimed" || state === "blank-disabled") return packed(244, 244, 244);
+      if (state !== "blank") return packed(253, 243, 199);
+    }
+    if (x >= 1075 && x <= 1335 && y >= 1960 + offset && y <= 2070 + offset) return packed(253, 243, 199);
+    return packed(255, 255, 255);
+  } };
+}
+const refreshed = refreshedCouponPage("available", 0, true);
+[false, true].forEach(function (overlay) {
+  [-60, 0, 60].forEach(function (offset) {
+    ["available", "claimed"].forEach(function (state) {
+      const result = vision.findCouponTarget(refreshedCouponPage(state, offset, overlay));
+      assert.strictEqual(result.state, state === "available" ? "NOT_COMPLETED" : "COMPLETED_TODAY");
+      assert.strictEqual(result.x, 1150, "tap must stay left of the pause overlay");
+      assert.strictEqual(result.y, 1705 + offset);
+    });
+  });
+});
+["task-only", "no-divider", "blank", "blank-disabled"].forEach(function (state) {
+  assert.strictEqual(vision.findCouponTarget(refreshedCouponPage(state)).state, "UNKNOWN", state);
+});
+assert.strictEqual(vision.findCouponTarget(resized(refreshed, 720, 1560)).state, "NOT_COMPLETED");
+assert.strictEqual(vision.findCouponTarget(croppedAtBottom(refreshed, 3120)).state, "NOT_COMPLETED");
+assert.strictEqual(vision.findCouponTarget({width:1440,height:3200,pixel:function(x,y) {
+  return x === 100 && y === 150 ? packed(255,255,255) : refreshed.pixel(x,y);
+}}).state, "UNKNOWN", "missing green header must reject the refreshed layout");
+
 // Exercise the shipped click helper: exactly one first-row tap, fresh
 // precondition, width-based coordinates with cropped captures, and a real
 // postcondition. The module's read-only entry must never click.
@@ -156,6 +199,30 @@ try {
   Date.now = originalNow;
 }
 
+// The refreshed layout must also work through the shipped module/helper,
+// with an overlay and a delayed official completion, not just static images.
+activeImage = croppedAtBottom(refreshed, 3120);
+taps = [];
+fakeNow = 0;
+Date.now = function () { return fakeNow; };
+global.click = function (x,y) { taps.push([x,y]); return true; };
+global.sleep = function (ms) {
+  fakeNow += ms;
+  if (fakeNow >= 2000) activeImage = refreshedCouponPage("claimed", 0, true);
+};
+try {
+  assert.strictEqual(couponModule.probe(readOnly).state, "NOT_COMPLETED");
+  assert.strictEqual(couponModule.execute(readOnly).message, "read-only-command");
+  assert.strictEqual(taps.length, 0);
+  vision.clickCouponClaim();
+  assert.deepStrictEqual(taps, [[575,853]]);
+  assert.strictEqual(fakeNow, 2000, "respect delayed completion without a fixed extra wait");
+  assert.throws(function () { vision.clickCouponClaim(); }, /VISUAL_PRECONDITION/);
+  assert.strictEqual(taps.length, 1);
+} finally {
+  Date.now = originalNow;
+}
+
 function loadPhoneImage(path) {
   const decoded = /\.jpe?g$/i.test(path)
     ? require("jpeg-js").decode(fs.readFileSync(path))
@@ -173,6 +240,14 @@ function loadPhoneImage(path) {
   assert.strictEqual(target.state, flag === "--compact-available" ? "NOT_COMPLETED" : "COMPLETED_TODAY", target.detail);
   assert.strictEqual(target.x, 1200);
   assert.ok(target.y >= 740 && target.y <= 860);
+});
+["--refreshed-available", "--refreshed-claimed"].forEach(function (flag) {
+  const index = process.argv.indexOf(flag);
+  if (index < 0) return;
+  const target = vision.findCouponTarget(loadPhoneImage(process.argv[index + 1]));
+  assert.strictEqual(target.state, flag === "--refreshed-available" ? "NOT_COMPLETED" : "COMPLETED_TODAY", target.detail);
+  assert.strictEqual(target.x, 1150);
+  assert.ok(target.y >= 1645 && target.y <= 1765);
 });
 
 // Optional real-phone screenshot fixture. The 2026-08-12 frame contains a

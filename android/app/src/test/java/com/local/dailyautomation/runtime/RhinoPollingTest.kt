@@ -57,6 +57,39 @@ class RhinoPollingTest {
         """))
     }
 
+    @Test fun `refreshed coupon uses a bounded scan and avoids the pause overlay`() {
+        assertEquals("NOT_COMPLETED:1150:1705:COMPLETED_TODAY:true", evaluate("vision", """
+            var colors = {
+                red: function(n) { return (n >>> 16) & 255; },
+                green: function(n) { return (n >>> 8) & 255; },
+                blue: function(n) { return n & 255; }
+            };
+            var signed = false;
+            var reads = 0;
+            var image = {width:1440,height:3120,pixel:function(x,y) {
+                reads += 1;
+                if (x === 100 && y === 150) return 0x58be6a;
+                if (x === 720 && y === 630) return 0xdee6e1;
+                if (x >= 1240 && y >= 1550 && y <= 1810) return 0x0000f5;
+                if (x >= 105 && x <= 360 && y >= 1630 && y <= 1780) return 0x5fcb75;
+                if (y === 1853 && x >= 105 && x <= 1335) return 0xd9d9d9;
+                if (x >= 1075 && x <= 1335 && Math.abs(y-1705) <= 55) {
+                    if (signed && x >= 1140 && x <= 1260 && Math.abs(y-1705) <= 15) return 0xaaaaaa;
+                    return signed ? 0xf4f4f4 : 0xfdf3c7;
+                }
+                return 0xffffff;
+            }};
+        """, """
+            var before = findCouponTarget(image);
+            var availableReads = reads;
+            signed = true;
+            reads = 0;
+            var after = findCouponTarget(image);
+            before.state + ':' + before.x + ':' + before.y + ':' + after.state + ':' +
+                (availableReads <= 100 && reads <= 100);
+        """))
+    }
+
     @Test fun `visual postcondition reads later probes and exits immediately on success`() {
         assertEquals("COMPLETED_TODAY:500:3", evaluate("vision", "", """
             var calls = 0;

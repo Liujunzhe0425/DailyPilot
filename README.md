@@ -2,9 +2,9 @@
 
 DailyPilot 是一个面向 Android 手机的本地低频自动化助手。它只通过用户可见的官方界面，按日检查并执行已经启用的任务，完成后记录状态并避免重复操作。
 
-当前版本：**v0.3.5（versionCode 26）**
+当前版本：**v0.3.6（versionCode 27）**
 
-v0.3.5 修复微生活课程直接展示时无法识别签到页面的问题。签到定位仅检查顶部周日期栏、签到卡及底栏，与课程名称、数量和“今日／明日”标签无关；每次仅采样 12 个位置，页面就绪后立即继续，保留点击前后校验和加载超时。继承笔笔省新版适配及 v0.3.4 的轮询修复，验收记录见 [`android/docs/TEST_MATRIX.md`](android/docs/TEST_MATRIX.md)。
+v0.3.6 适配笔笔省绿色标题、每日券移到购物卡下方的新界面。结合页面、卡片与按钮状态定位第一行免费券，并避开右侧暂停悬浮按钮；加载不完整时等待，已领取时跳过。真机领取 40 提现券耗时 6.576 秒、零重试，保留加载超时和点击前后校验。继承微生活与课程内容无关的识别及 Rhino 轮询修复，验收记录见 [`android/docs/TEST_MATRIX.md`](android/docs/TEST_MATRIX.md)。
 
 ## 当前模块
 
@@ -39,7 +39,7 @@ cd android
 android/app/build/outputs/apk/assistant/debug/
 ```
 
-通常可直接安装 `dailypilot-v0.3.5-arm64-v8a.apk`。使用 `adb install -r` 覆盖安装可以保留本机运行记录和大部分权限；真机部署脚本见 [`android/tools/deploy-to-phone.ps1`](android/tools/deploy-to-phone.ps1)。正式 Release 签名需要在本机自行准备未纳入 Git 的 `android/sign.properties` 和签名密钥，字段说明见 [`android/docs/RELEASE.md`](android/docs/RELEASE.md)。
+通常可直接安装 `dailypilot-v0.3.6-arm64-v8a.apk`。使用 `adb install -r` 覆盖安装可以保留本机运行记录和大部分权限；安装后检查无障碍服务是否仍开启。真机部署脚本见 [`android/tools/deploy-to-phone.ps1`](android/tools/deploy-to-phone.ps1)。正式 Release 签名需要在本机自行准备未纳入 Git 的 `android/sign.properties` 和签名密钥，字段说明见 [`android/docs/RELEASE.md`](android/docs/RELEASE.md)。
 
 ## 运行原则与安全边界
 

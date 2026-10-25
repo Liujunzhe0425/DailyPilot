@@ -117,14 +117,21 @@ function findCompactCouponTarget(image) {
   // Its small green artwork is on the left and its action is on the right.
   // Require the unscrolled balance header and row divider as well as artwork
   // edges. A green shopping/game illustration alone must never enable a tap.
-  if (!near(rgb(image, 720, 510), { r: 225, g: 225, b: 225 }, 10) ||
-    !near(rgb(image, 720, 400), { r: 244, g: 244, b: 244 }, 8)) return null;
+  // Later October: the same two-row daily card moved BELOW a shopping panel.
+  // Anchor to the new unscrolled green header/balance divider before scanning
+  // only that daily-card band. Never fall back to legacy task-card geometry
+  // while this new page is loading.
+  const refreshed = isCouponGreen(rgb(image, 100, 150)) &&
+    near(rgb(image, 720, 630), { r: 222, g: 230, b: 225 }, 10);
+  if (!refreshed && (!near(rgb(image, 720, 510), { r: 225, g: 225, b: 225 }, 10) ||
+    !near(rgb(image, 720, 400), { r: 244, g: 244, b: 244 }, 8))) return null;
   const rows = [];
-  for (let y = 650; y <= 980; y += 30) rows.push(y);
+  for (let y = refreshed ? 1450 : 650; y <= (refreshed ? 1960 : 980); y += 30) rows.push(y);
   const greenRows = rows.filter(function (y) {
     return rowMatches(image, [120, 340], y, isCouponGreen, 2);
   });
-  if (greenRows.length < 4 || greenRows.length > 7) return null;
+  if (greenRows.length < 4 || greenRows.length > 7) return refreshed
+    ? { state: "UNKNOWN", detail: "refreshed-daily-green-anchors:" + greenRows.length } : null;
   const first = greenRows[0];
   const last = greenRows[greenRows.length - 1];
   if (last - first !== (greenRows.length - 1) * 30) {
@@ -132,25 +139,30 @@ function findCompactCouponTarget(image) {
   }
   const centerY = Math.round((first + last) / 2);
   const white = { r: 255, g: 255, b: 255 };
-  const edges = [80, 380, 1060, 1345].every(function (x) {
+  // The rightmost edge/button pixels can be covered by our pause overlay.
+  // Validate three independent white edges and use the left of the action.
+  const edges = (refreshed ? [80, 380, 1060] : [80, 380, 1060, 1345]).every(function (x) {
     return near(rgb(image, x, centerY), white, 5);
   });
   // Scan a few nearby rows to tolerate antialiasing and sparse green samples.
-  const divider = [140, 150, 160].some(function (offset) {
-    return [110, 720, 1320].every(function (x) {
+  const divider = (refreshed ? [148, 149, 150, 151] : [140, 150, 160]).some(function (offset) {
+    return (refreshed ? [110, 720, 1000] : [110, 720, 1320]).every(function (x) {
       return near(rgb(image, x, centerY + offset), { r: 217, g: 217, b: 217 }, 15);
     });
   });
-  if (!edges || !divider) return null;
+  if (!edges || !divider) return refreshed
+    ? { state: "UNKNOWN", detail: "refreshed-daily-card-not-ready" } : null;
+  const buttonXs = refreshed ? [1100, 1150, 1200] : [1100, 1200, 1310];
+  const actionX = refreshed ? 1150 : 1200;
   const buttonPoints = [centerY - 35, centerY + 35].map(function (y) {
-    return [1100, 1200, 1310].map(function (x) { return rgb(image, x, y); });
+    return buttonXs.map(function (x) { return rgb(image, x, y); });
   });
   const available = buttonPoints.every(function (points) {
     return kindsMatchAtLeastTwo(describe(points).split("|").map(couponKindFromText).join(""), "A");
   });
   if (available) return {
-    state: "NOT_COMPLETED", x: 1200, y: centerY,
-    detail: "visual-compact-yellow-free-claim-button"
+    state: "NOT_COMPLETED", x: actionX, y: centerY,
+    detail: refreshed ? "visual-refreshed-yellow-free-claim-button" : "visual-compact-yellow-free-claim-button"
   };
   // A blank white row/loading frame is not a claimed coupon. Require both
   // the disabled background and several pixels of its gray status label.
@@ -169,8 +181,8 @@ function findCompactCouponTarget(image) {
     return near(value, { r: 170, g: 170, b: 170 }, 20);
   }).length >= 4;
   if (disabled && grayLabel) return {
-    state: "COMPLETED_TODAY", x: 1200, y: centerY,
-    detail: "visual-compact-gray-claimed-button"
+    state: "COMPLETED_TODAY", x: actionX, y: centerY,
+    detail: refreshed ? "visual-refreshed-gray-claimed-button" : "visual-compact-gray-claimed-button"
   };
   return { state: "UNKNOWN", detail: "compact-coupon-button-not-matched:" +
     buttonPoints.map(describe).join(";") };
