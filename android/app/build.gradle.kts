@@ -548,8 +548,8 @@ android {
             minSdk = 24
             targetSdk = 36
             compileSdk = 36
-            versionCode = 27
-            versionName = "0.3.6"
+            versionCode = 28
+            versionName = "0.3.7"
             buildConfigField("String", "CHANNEL", "\"assistant\"")
             buildConfigField("boolean", "isInrt", "true")
             manifestPlaceholders.putAll(

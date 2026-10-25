@@ -7,6 +7,23 @@ import java.io.File
 
 /** Node does not reproduce the bundled Rhino interpreter's loop-const bug. */
 class RhinoPollingTest {
+    private val semanticSetup: String get() = """
+        var semantic = (function() {
+            var module = {exports:{}};
+            ${File("src/assistant/assets/project/core/coupon-semantic.js").readText()}
+            return module.exports;
+        })();
+        function require(name) { return semantic; }
+        function frame(y, claimed, amount) {
+            function line(text,l,t,r,b) { return {text:text,left:l,top:t,right:r,bottom:b,confidence:0.99}; }
+            return {width:1440,height:3120,lines:[
+                line('提现笔笔省 微信支付官方平台',50,240,1100,310),
+                line((amount || '40')+'提现券',420,y-30,740,y+30),
+                line(claimed ? '已领取' : '领取',1100,y-30,1280,y+30)
+            ]};
+        }
+    """.trimIndent()
+
     private fun evaluate(asset: String, setup: String, exercise: String): String {
         Context.enter().use { context ->
             context.languageVersion = Context.VERSION_ES6
@@ -87,6 +104,64 @@ class RhinoPollingTest {
             var after = findCouponTarget(image);
             before.state + ':' + before.x + ':' + before.y + ':' + after.state + ':' +
                 (availableReads <= 100 && reads <= 100);
+        """))
+    }
+
+    @Test fun `adaptive semantics follows relocated rows and rejects conditional or multiple rewards`() {
+        assertEquals("NOT_COMPLETED:750|NOT_COMPLETED:1705|NOT_COMPLETED:2400|UNKNOWN|UNKNOWN", evaluate("vision", semanticSetup, """
+            var results = [750,1705,2400].map(function(y) {
+                var found = semantic.findTarget(frame(y, false));
+                return found.state + ':' + found.y;
+            });
+            var conditional = frame(1705, false);
+            conditional.lines.push({text:'下单满10元',left:420,top:1780,right:900,bottom:1820,confidence:0.99});
+            results.push(semantic.findTarget(conditional).state);
+            var multiple = frame(1705, false);
+            multiple.lines = multiple.lines.concat(frame(2400,false,'50').lines.slice(1));
+            results.push(semantic.findTarget(multiple).state);
+            results.join('|');
+        """))
+    }
+
+    @Test fun `adaptive click rechecks fresh frames and observes later OCR success`() {
+        assertEquals("true:1:3:true:750", evaluate("vision", semanticSetup + """
+            var calls = 0, taps = 0;
+            var Packages = {com:{local:{dailyautomation:{runtime:{CouponOcr:{detectBitmap:function(){
+                calls += 1;
+                return JSON.stringify(frame(2400,taps > 0));
+            }}}}}}};
+            function currentPackage(){return 'com.tencent.mm';}
+            var device = {width:1440,height:3200};
+            function click(){taps += 1;return true;}
+            var automator = {captureScreen:function(){return {width:1440,height:3120,bitmap:{},recycle:function(){}};}};
+        """, """
+            var completed = clickCouponClaim({semanticOnly:true});
+            var used = calls;
+            var beforePolls = now;
+            probeCoupon({semanticOnly:true});
+            sleep(650);
+            probeCoupon({semanticOnly:true});
+            String(completed) + ':' + taps + ':' + used + ':' + (calls === used) + ':' + now;
+        """))
+    }
+
+    @Test fun `adaptive OCR respects loading grace and stops on its call budget`() {
+        assertEquals("0:1:1:6", evaluate("vision", semanticSetup + """
+            var calls = 0;
+            var Packages = {com:{local:{dailyautomation:{runtime:{CouponOcr:{detectBitmap:function(){
+                calls += 1;
+                return JSON.stringify(frame(2400,false));
+            }}}}}}};
+        """, """
+            findSemanticCouponTarget({}, {});
+            var first = calls;
+            sleep(650);
+            findSemanticCouponTarget({}, {});
+            var ready = calls;
+            findSemanticCouponTarget({}, {});
+            var throttled = calls;
+            [1,2,3,4,5,6,7,8].forEach(function(){findSemanticCouponTarget({}, {force:true});});
+            first + ':' + ready + ':' + throttled + ':' + calls;
         """))
     }
 

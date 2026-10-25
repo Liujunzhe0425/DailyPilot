@@ -94,9 +94,11 @@ function allCandidates() {
 }
 
 function classify(ctx) {
+  const probeOptions = { immediate: ctx.command.phase === "EXECUTE" || ctx.command.phase === "VERIFY" };
   if (String(currentPackage() || "") === "com.tencent.mm") {
-    const currentVisual = vision.probeCoupon();
+    const currentVisual = vision.probeCoupon(probeOptions);
     if (currentVisual.state !== "UNKNOWN") return ctx.response(currentVisual.state, currentVisual.detail);
+    if (currentVisual.terminal) return ctx.response("UNKNOWN", currentVisual.detail, false);
   }
   let values = selectors.visibleTexts();
   const security = safety.classifySecurityPage(values);
@@ -108,13 +110,14 @@ function classify(ctx) {
   if (available.length === 1) return ctx.response("NOT_COMPLETED", "available:" + available[0].amount);
   let readyVisual = null;
   if (!navigation.openWechatDesktopShortcut(["微信支付提现笔笔省", "提现笔笔省"], ["提现券"], function () {
-    const result = vision.probeCoupon();
-    if (result.state === "UNKNOWN") return false;
+    const result = vision.probeCoupon(probeOptions);
+    if (result.state === "UNKNOWN" && !result.terminal) return false;
     readyVisual = result;
     return true;
   })) return ctx.response("UNKNOWN", "coupon-page-not-found", true);
   const visual = readyVisual || vision.waitForKnown(vision.probeCoupon, 1500);
   if (visual.state !== "UNKNOWN") return ctx.response(visual.state, visual.detail);
+  if (visual.terminal) return ctx.response("UNKNOWN", visual.detail, false);
   values = selectors.visibleTexts();
   const navigatedSecurity = safety.classifySecurityPage(values);
   if (navigatedSecurity) return ctx.response(navigatedSecurity, "security-page");
@@ -135,7 +138,7 @@ module.exports.execute = function (ctx) {
     // The visual click helper repeats the complete card/button precondition
     // immediately before tapping. Avoid two expensive accessibility-tree
     // scans on this canvas-only mini program.
-    vision.clickCouponClaim();
+    vision.clickCouponClaim({ semanticOnly: String(state.message || "").indexOf("visual-semantic-") === 0 });
     return ctx.response("EXECUTED", "claimed-visual:daily-free-coupon");
   }
   const available = allCandidates().filter(function (card) { return !card.claimed && (card.claim || card.relative); });
@@ -156,15 +159,10 @@ module.exports.execute = function (ctx) {
       forbidden: FORBIDDEN
     });
   } else {
-    safety.safeRelativeClick(available[0].card, 0.50, 0.82, {
-      visibleTexts: selectors.visibleTexts,
-      safetyTexts: function () { return [available[0].text]; },
-      beforeMarkers: [available[0].amount, "领取"],
-      afterMarkers: ["已领取"],
-      waitForAnyText: selectors.waitForAnyText,
-      timeoutMs: 8000,
-      forbidden: FORBIDDEN
-    });
+    // A merged accessibility node proves the words, but not the control's
+    // location after a redesign. Locate the actual label instead of guessing
+    // a fixed percentage of that potentially page-sized node.
+    vision.clickCouponClaim({ semanticOnly: true });
   }
   return ctx.response("EXECUTED", "claimed:" + available[0].amount);
 };

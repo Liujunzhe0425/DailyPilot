@@ -255,15 +255,52 @@ function findLegacyCouponTarget(image) {
   return target;
 }
 
-function probeCoupon() {
+// One script phase has a small OCR budget. Loading polls keep the cheap
+// detector, then retry OCR at most once per second; known layouts pay no OCR.
+let couponUnknownSince = -1;
+let couponOcrNextAt = 0;
+let couponOcrCalls = 0;
+let couponOcrSpentMs = 0;
+
+function findSemanticCouponTarget(image, options) {
+  const settings = options || {};
+  const now = Date.now();
+  if (couponUnknownSince < 0) couponUnknownSince = now;
+  if (!settings.force && ((!settings.immediate && now - couponUnknownSince < 650) || now < couponOcrNextAt)) {
+    return { state: "UNKNOWN", detail: "semantic-waiting-for-page" };
+  }
+  if (couponOcrCalls >= 6 || couponOcrSpentMs >= 4850) return { state: "UNKNOWN", detail: "semantic-budget-exhausted" };
+  if (typeof Packages === "undefined") return { state: "UNKNOWN", detail: "semantic-unavailable" };
+  couponOcrCalls += 1;
+  const started = Date.now();
+  try {
+    const raw = Packages.com.local.dailyautomation.runtime.CouponOcr.detectBitmap(image.bitmap,
+      Math.min(1400, 5000 - couponOcrSpentMs));
+    const frame = JSON.parse(String(raw));
+    return require("./coupon-semantic.js").findTarget(frame);
+  } catch (ignored) {
+    return { state: "UNKNOWN", detail: "semantic-unavailable" };
+  } finally {
+    couponOcrSpentMs += Math.max(0, Date.now() - started);
+    couponOcrNextAt = Date.now() + 900;
+  }
+}
+
+function probeCoupon(options) {
+  const settings = options || {};
+  if (String(currentPackage() || "") !== "com.tencent.mm") return { state: "UNKNOWN", detail: "wrong-package" };
   let image = null;
   try {
     image = automator.captureScreen();
     if (!image || image.width <= 0 || image.height <= 0) {
       return { state: "UNKNOWN", detail: "screenshot-unavailable" };
     }
-    const target = findCouponTarget(image);
-    return { state: target.state, detail: target.detail };
+    const target = settings.semanticOnly ? null : findCouponTarget(image);
+    if (target && target.state !== "UNKNOWN") {
+      couponUnknownSince = -1;
+      return target;
+    }
+    return findSemanticCouponTarget(image, settings);
   } catch (error) {
     return { state: "UNKNOWN", detail: "screenshot-error:" + String(error) };
   } finally {
@@ -306,26 +343,46 @@ function clickWeihudaSign() {
   return true;
 }
 
-function clickCouponClaim() {
+function clickCouponClaim(options) {
+  const settings = options || {};
   if (String(currentPackage() || "") !== "com.tencent.mm") throw new Error("VISUAL_PRECONDITION:wrong-package");
   let image = null;
   let target;
   try {
     image = automator.captureScreen();
     if (!image || image.width <= 0 || image.height <= 0) throw new Error("screenshot-unavailable");
-    target = findCouponTarget(image);
+    target = settings.semanticOnly ? null : findCouponTarget(image);
+    if (!target || target.state === "UNKNOWN") target = findSemanticCouponTarget(image, { force: true });
   } finally {
     if (image) image.recycle();
   }
   if (!target || target.state !== "NOT_COMPLETED") {
     throw new Error("VISUAL_PRECONDITION:" + (target ? target.detail : "target-missing"));
   }
+  if (target.method === "semantic") {
+    // A redesigned page may still be animating. Require a second fresh OCR
+    // frame with the same amount and control location before a single tap.
+    sleep(100);
+    const fresh = probeCoupon({ semanticOnly: true, force: true });
+    if (!require("./coupon-semantic.js").sameTarget(target, fresh)) {
+      throw new Error("VISUAL_PRECONDITION:semantic-target-moved-or-changed");
+    }
+    target = fresh;
+  }
+  if (String(currentPackage() || "") !== "com.tencent.mm") throw new Error("VISUAL_PRECONDITION:wrong-package");
   const clickX = Math.round(target.x * device.width / BASE_WIDTH);
   // Screenshot coordinates are top-aligned and scaled by width, including
   // when AutoJs crops the bottom system bar.
   const clickY = Math.round(target.y * device.width / BASE_WIDTH);
   if (!click(clickX, clickY)) throw new Error("CLICK_FAILED");
-  if (!waitFor(probeCoupon, "COMPLETED_TODAY", 8000)) throw new Error("VISUAL_POSTCONDITION:coupon-not-claimed");
+  let postProbe = probeCoupon;
+  let firstPost = true;
+  if (target.method === "semantic") postProbe = function () {
+    const result = probeCoupon({ semanticOnly: true, force: firstPost, immediate: true });
+    firstPost = false;
+    return result.amount === target.amount ? result : { state: "UNKNOWN", detail: "semantic-amount-changed" };
+  };
+  if (!waitFor(postProbe, "COMPLETED_TODAY", 8000)) throw new Error("VISUAL_POSTCONDITION:coupon-not-claimed");
   return true;
 }
 

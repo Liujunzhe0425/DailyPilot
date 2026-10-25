@@ -2,9 +2,9 @@
 
 DailyPilot 是一个面向 Android 手机的本地低频自动化助手。它只通过用户可见的官方界面，按日检查并执行已经启用的任务，完成后记录状态并避免重复操作。
 
-当前版本：**v0.3.6（versionCode 27）**
+当前版本：**v0.3.7（versionCode 28）**
 
-v0.3.6 适配笔笔省绿色标题、每日券移到购物卡下方的新界面。结合页面、卡片与按钮状态定位第一行免费券，并避开右侧暂停悬浮按钮；加载不完整时等待，已领取时跳过。真机领取 40 提现券耗时 6.576 秒、零重试，保留加载超时和点击前后校验。继承微生活与课程内容无关的识别及 Rhino 轮询修复，验收记录见 [`android/docs/TEST_MATRIX.md`](android/docs/TEST_MATRIX.md)。
+v0.3.7 为笔笔省加入分层识别：常见布局继续走原有快速识别；无法识别时，使用应用已有的离线中文 OCR，根据产品标题、券面额、领取文字及相对位置定位唯一免费入口，减少对颜色和固定位置的依赖。点击前用两张新截图确认，点击后核对同一面额已领取；未知、歧义或附带购物等条件时跳过。真实截图在手机上识别约 0.20～0.39 秒，卡片下移 720 像素的完整模拟点击回放约 1.26 秒；这些不是实际领券耗时。适用于常见布局变化，不能保证任意改版。验证范围与实机限制见 [`android/docs/TEST_MATRIX.md`](android/docs/TEST_MATRIX.md)。
 
 ## 当前模块
 
@@ -39,7 +39,7 @@ cd android
 android/app/build/outputs/apk/assistant/debug/
 ```
 
-通常可直接安装 `dailypilot-v0.3.6-arm64-v8a.apk`。使用 `adb install -r` 覆盖安装可以保留本机运行记录和大部分权限；安装后检查无障碍服务是否仍开启。真机部署脚本见 [`android/tools/deploy-to-phone.ps1`](android/tools/deploy-to-phone.ps1)。正式 Release 签名需要在本机自行准备未纳入 Git 的 `android/sign.properties` 和签名密钥，字段说明见 [`android/docs/RELEASE.md`](android/docs/RELEASE.md)。
+通常可直接安装 `dailypilot-v0.3.7-arm64-v8a.apk`。使用 `adb install -r` 覆盖安装可以保留本机运行记录和大部分权限；安装后检查无障碍服务是否仍开启。真机部署脚本见 [`android/tools/deploy-to-phone.ps1`](android/tools/deploy-to-phone.ps1)。正式 Release 签名需要在本机自行准备未纳入 Git 的 `android/sign.properties` 和签名密钥，字段说明见 [`android/docs/RELEASE.md`](android/docs/RELEASE.md)。
 
 ## 运行原则与安全边界
 

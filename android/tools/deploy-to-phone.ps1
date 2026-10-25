@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
-    [string]$Apk = (Join-Path $PSScriptRoot "..\app\build\outputs\apk\assistant\debug\dailypilot-v0.3.6-arm64-v8a.apk"),
+    [string]$Apk = (Join-Path $PSScriptRoot "..\app\build\outputs\apk\assistant\debug\dailypilot-v0.3.7-arm64-v8a.apk"),
     [string]$Adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 )
 
