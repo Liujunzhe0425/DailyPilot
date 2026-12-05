@@ -28,6 +28,8 @@ object AutomationRuntime {
     private var coordinator: BatchCoordinator? = null
     private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    fun isRunning(): Boolean = coordinator?.isRunning == true
+
     fun coordinator(context: Context): BatchCoordinator = synchronized(this) {
         coordinator ?: create(context.applicationContext).also { coordinator = it }
     }
@@ -103,6 +105,17 @@ object AutomationRuntime {
                 if (run.finishedAt != null) {
                     if (showRunControls) context.stopService(Intent(context, RunControlsService::class.java))
                     tracker.stop()
+                    val today = java.time.LocalDate.now().toString()
+                    val cycle = repository.getCycle(today)
+                    if (cycle?.reminderAnchor != null && cycle.state != "COMPLETED") {
+                        if (repository.enabledModulesCompletedToday()) {
+                            repository.markDecision(today, "ALL_COMPLETED", "COMPLETED")
+                        } else if (cycleId == today) {
+                            repository.rearmCycle(today, System.currentTimeMillis())
+                        }
+                        com.local.dailyautomation.scheduler.DailyAlarmScheduler(context).syncReminder()
+                    }
+                    com.local.dailyautomation.unlock.UnlockGate(context).resumeWaitingCycles()
                     if (run.state != "COMPLETED") notifications.failure("本次运行：${run.state}")
                     if (trigger in setOf(TriggerKind.REFRESH_ONLY, TriggerKind.RUN_ALL_MANUAL, TriggerKind.RUN_ONE_MANUAL)) {
                         restoreDashboard(context)

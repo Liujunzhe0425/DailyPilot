@@ -34,6 +34,50 @@ object CouponOcr {
         val elapsedMs: Long, val error: String? = null,
     )
 
+    /** Re-read a small, uncertain action label next to the known +5曝光 badge at higher resolution. */
+    @JvmStatic
+    fun detectPolishBitmap(bitmap: Bitmap, timeoutMs: Int): String {
+        val start = SystemClock.elapsedRealtime()
+        val initial = detectBitmap(bitmap, timeoutMs)
+        val frame = gson.fromJson(initial, Frame::class.java)
+        if (frame.error != null) return initial
+        val badge = frame.lines.singleOrNull { it.text.replace(" ", "").replace("＋", "+") == "+5曝光" && it.confidence >= 0.5f } ?: return initial
+        val width = frame.width
+        val label = frame.lines.singleOrNull {
+            it.text.trim().matches(Regex(".{1,4}亮")) && it.top >= badge.top &&
+                it.top - badge.bottom in (-width / 90)..(width / 15) &&
+                kotlin.math.abs(it.left + it.right - badge.left - badge.right) < width / 3
+        } ?: return initial
+        if (label.text == "一键擦亮" && label.confidence >= 0.55f) return initial
+        val budget = timeoutMs - (SystemClock.elapsedRealtime() - start).toInt()
+        if (budget < 150) return initial
+        val rect = android.graphics.Rect(
+            (label.left - width * 0.07).toInt().coerceAtLeast(0),
+            maxOf(badge.bottom + 1, (label.top - width * 0.0145).toInt()),
+            (label.right + width * 0.043).toInt().coerceAtMost(width),
+            (label.bottom + width * 0.018).toInt().coerceAtMost(bitmap.height),
+        )
+        if (rect.isEmpty || rect.width() > width * 0.45 || rect.height() > width * 0.13) return initial
+        val crop = Bitmap.createBitmap(rect.width() * 2, rect.height() * 2, Bitmap.Config.ARGB_8888)
+        try {
+            val gray = android.graphics.ColorMatrix().apply { setSaturation(0f) }
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = android.graphics.ColorMatrixColorFilter(gray)
+            }
+            android.graphics.Canvas(crop).drawBitmap(bitmap, rect, android.graphics.Rect(0, 0, crop.width, crop.height), paint)
+            val detail = gson.fromJson(detectBitmap(crop, budget), Frame::class.java)
+            val exact = detail.lines.singleOrNull {
+                it.text.replace(" ", "") == "一键擦亮" && it.confidence >= 0.48f
+            } ?: return initial
+            // The other lines, including adjacent promotions, stay in original screen coordinates.
+            val corrected = exact.copy(left = rect.left + exact.left / 2, right = rect.left + exact.right / 2,
+                top = rect.top + exact.top / 2, bottom = rect.top + exact.bottom / 2)
+            return gson.toJson(frame.copy(lines = frame.lines - label + corrected))
+        } finally {
+            crop.recycle()
+        }
+    }
+
     @JvmStatic
     fun detectBitmap(bitmap: Bitmap, timeoutMs: Int): String {
         val started = SystemClock.elapsedRealtime()

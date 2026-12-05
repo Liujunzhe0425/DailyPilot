@@ -12,7 +12,6 @@ import com.local.dailyautomation.domain.BatchState
 class UnlockGate(
     context: Context,
     private val repository: AssistantRepository = AssistantRepository(context),
-    private val completionChecker: CompletionChecker = CompletionChecker { false },
 ) {
     private val appContext = context.applicationContext
     private val keyguardManager = appContext.getSystemService(KeyguardManager::class.java)
@@ -23,11 +22,20 @@ class UnlockGate(
     }
 
     suspend fun resumeWaitingCycles() {
+        UnlockEventHub.install(appContext)
         repository.waitingForUnlock().forEach { evaluate(it) }
     }
 
     private suspend fun evaluate(cycle: CycleEntity) {
-        val allCompleted = completionChecker.allEnabledCompleted(cycle.cycleId)
+        if (cycle.state != BatchState.WAITING_UNLOCK.name) return
+        if (cycle.cycleId != java.time.LocalDate.now().toString()) {
+            repository.markDecision(cycle.cycleId, "EXPIRED", BatchState.EXPIRED.name)
+            return
+        }
+        val config = repository.getConfig() ?: return
+        if (!config.automationEnabled || (cycle.reminderAnchor != null && !config.repeatReminders)) return
+        if (keyguardManager.isKeyguardLocked || com.local.dailyautomation.runtime.AutomationRuntime.isRunning()) return
+        val allCompleted = repository.enabledModulesCompletedToday()
         val result = DecisionPolicy.evaluate(
             locked = keyguardManager.isKeyguardLocked,
             decisionShownAt = cycle.decisionShownAt,
@@ -45,7 +53,5 @@ class UnlockGate(
         }
     }
 
-    fun interface CompletionChecker {
-        suspend fun allEnabledCompleted(cycleId: String): Boolean
-    }
+
 }

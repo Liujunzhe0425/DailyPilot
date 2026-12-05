@@ -26,6 +26,8 @@ class AssistantRepository(
     }
 
     suspend fun saveConfig(config: AppConfigEntity) = database.appConfigDao().upsert(config)
+    suspend fun setRepeatEnabled(enabled: Boolean) = database.appConfigDao().setRepeatEnabled(enabled)
+    suspend fun setRepeatMinutes(minutes: Int) = database.appConfigDao().setRepeatMinutes(minutes)
 
     suspend fun saveModuleOrder(ids: List<String>) = database.withTransaction {
         require(ids.distinct().size == ids.size) { "Module order contains duplicate IDs" }
@@ -46,7 +48,30 @@ class AssistantRepository(
 
     suspend fun getCycle(cycleId: String): CycleEntity? = database.cycleDao().get(cycleId)
 
+    fun observePromptAllowed(id: String): Flow<Boolean> = database.cycleDao().observePromptAllowed(id)
+
     suspend fun waitingForUnlock(): List<CycleEntity> = database.cycleDao().waitingForUnlock()
+
+    suspend fun deferCycle(id: String, now: Long) = database.cycleDao().defer(id, now)
+    suspend fun repeatDue(id: String, anchor: Long) = database.cycleDao().repeatDue(id, anchor) == 1
+    suspend fun rearmCycle(id: String, now: Long) = database.cycleDao().rearm(id, now)
+
+    suspend fun restoreInterruptedPrompt(id: String, now: Long) {
+        val cycle = getCycle(id) ?: return
+        if (cycle.state == "AWAITING_DECISION") {
+            val timeout = com.local.dailyautomation.decision.DecisionOverlayService.DECISION_TIMEOUT_MILLIS
+            deferCycle(id, minOf(now, (cycle.decisionShownAt ?: now) + timeout))
+        }
+        else if (cycle.state == "RUNNING" && cycle.reminderAnchor != null) rearmCycle(id, now)
+    }
+
+    suspend fun enabledModulesCompletedToday(): Boolean {
+        val zone = java.time.ZoneId.systemDefault()
+        val day = java.time.LocalDate.now(zone)
+        val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return database.moduleRunDao().unfinishedEnabled(start, end) == 0
+    }
 
     suspend fun claimDecisionOverlay(cycleId: String, shownAt: Long = System.currentTimeMillis()): Boolean =
         database.cycleDao().claimDecisionOverlay(cycleId, shownAt) == 1

@@ -1,6 +1,7 @@
 package com.local.dailyautomation.data
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -11,10 +12,13 @@ data class AppConfigEntity(
     val automationEnabled: Boolean,
     val runMinuteOfDay: Int,
     val failureScreenshotsEnabled: Boolean,
+    @ColumnInfo(defaultValue = "1") val repeatReminders: Boolean = true,
+    @ColumnInfo(defaultValue = "60") val repeatMinutes: Int = 60,
 ) {
     init {
         require(id == SINGLETON_ID)
         require(runMinuteOfDay in 0..1439)
+        require(repeatMinutes in 1..1439)
     }
 
     companion object {
@@ -36,6 +40,7 @@ data class CycleEntity(
     val decisionShownAt: Long?,
     val decision: String?,
     val state: String,
+    val reminderAnchor: Long? = null,
 )
 
 @Entity(tableName = "run", indices = [Index("cycleId"), Index("startedAt")])

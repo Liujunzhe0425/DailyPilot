@@ -17,20 +17,29 @@ import java.time.ZonedDateTime
 
 class DailyAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != DailyAlarmScheduler.ACTION_DAILY_ALARM) return
+        val repeat = intent.action == DailyAlarmScheduler.ACTION_REPEAT
+        if (!repeat && intent.action != DailyAlarmScheduler.ACTION_DAILY_ALARM) return
         val scheduledAt = intent.getLongExtra(DailyAlarmScheduler.EXTRA_SCHEDULED_AT, -1L)
-        if (scheduledAt <= 0L) return
+        if (!repeat && scheduledAt <= 0L) return
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                if (repeat) {
+                    DailyAlarmScheduler(context).deliverReminder(
+                        intent.getStringExtra(DailyAlarmScheduler.EXTRA_CYCLE_ID).orEmpty(),
+                        intent.getLongExtra(DailyAlarmScheduler.EXTRA_ANCHOR, 0L))
+                    return@launch
+                }
                 val repository = AssistantRepository(context)
                 val scheduled = ZonedDateTime.ofInstant(
                     Instant.ofEpochMilli(scheduledAt),
                     ZoneId.systemDefault(),
                 )
                 val cycleId = CycleCalculator.cycleId(scheduled)
-                repository.createCycle(cycleId, scheduledAt, BatchState.WAITING_UNLOCK.name)
-                UnlockGate(context, repository).onScheduledCycle(cycleId)
+                if (repository.getConfig()?.automationEnabled == true && cycleId == java.time.LocalDate.now().toString()) {
+                    repository.createCycle(cycleId, scheduledAt, BatchState.WAITING_UNLOCK.name)
+                    UnlockGate(context, repository).onScheduledCycle(cycleId)
+                }
                 repository.getConfig()?.let { DailyAlarmScheduler(context).scheduleNext(it) }
                 context.sendBroadcast(
                     Intent(DailyAlarmScheduler.ACTION_CYCLE_READY)

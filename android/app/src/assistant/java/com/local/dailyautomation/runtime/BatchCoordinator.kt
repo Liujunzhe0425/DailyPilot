@@ -10,6 +10,8 @@ import com.local.dailyautomation.domain.TriggerKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
@@ -45,6 +47,7 @@ class BatchCoordinator(
 ) {
     private val mutex = Mutex()
     @Volatile private var job: Job? = null
+    val isRunning: Boolean get() = job?.isActive == true
     @Volatile private var pausedAt: Long? = null
     @Volatile private var stopRequested = false
 
@@ -109,12 +112,14 @@ class BatchCoordinator(
         } catch (_: CancellationException) {
             terminal = BatchState.STOPPED
             activeModule?.let { (moduleId, started) ->
-                repository.recordModuleResult(
-                    ModuleRunEntity(runId, moduleId, ModuleOutcome.USER_STOPPED.name, started, clock(), 0, "user-stopped"),
-                )
+                withContext(NonCancellable) {
+                    repository.recordModuleResult(
+                        ModuleRunEntity(runId, moduleId, ModuleOutcome.USER_STOPPED.name, started, clock(), 0, "user-stopped"),
+                    )
+                }
             }
         } finally {
-            repository.finishRun(runId, terminal.name, clock())
+            withContext(NonCancellable) { repository.finishRun(runId, terminal.name, clock()) }
             pausedAt = null
             stopRequested = false
         }

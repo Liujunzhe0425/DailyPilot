@@ -59,6 +59,10 @@ class DecisionOverlayView(
             addView(runButton)
             addView(laterButton)
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
+        addView(Button(context).apply {
+            text = "今天已完成"
+            setOnClickListener { onDecision(Decision.ALL_COMPLETED) }
+        })
     }
     private var attached = false
 

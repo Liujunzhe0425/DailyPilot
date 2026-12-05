@@ -243,7 +243,8 @@ class RhinoPollingTest {
                     return null;
                 }
             };
-            function require(name){return name.indexOf('selectors') >= 0 ? selectorsStub : {};}
+            function require(name){return name.indexOf('selectors') >= 0 ? selectorsStub :
+                {navigationLabel:function(label){return label === '我的' ? {x:1280,y:3090} : {x:200,y:1160};}};}
             var device = {width:1440,height:3200};
             function home(){page='launcher';}
             function currentPackage(){return page === 'launcher' ? 'com.miui.home' : 'com.taobao.idlefish';}

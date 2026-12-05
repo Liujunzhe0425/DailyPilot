@@ -61,6 +61,25 @@ class AssistantDatabaseTest {
         Unit
     }
 
+    @Test
+    fun repeatReminderUsesOneCycleAndRejectsStaleAlarms(): Unit = runBlocking {
+        val id = "2026-12-05"
+        repository.saveConfig(AppConfigEntity(automationEnabled = true, runMinuteOfDay = 870, failureScreenshotsEnabled = true))
+        repository.createCycle(id, 1L, "WAITING_UNLOCK")
+        assertTrue(repository.claimDecisionOverlay(id, 2L))
+        repository.deferCycle(id, 3L)
+        assertFalse(repository.repeatDue(id, 2L))
+        assertTrue(repository.repeatDue(id, 3L))
+        assertFalse(repository.repeatDue(id, 3L))
+        assertTrue(repository.claimDecisionOverlay(id, 4L))
+        repository.deferCycle(id, 5L)
+        assertEquals(5L, repository.getCycle(id)?.reminderAnchor)
+        repository.markDecision(id, "ALL_COMPLETED", "COMPLETED")
+        assertFalse(repository.repeatDue(id, 5L))
+        repository.restoreInterruptedPrompt(id, 6L)
+        assertEquals("COMPLETED", repository.getCycle(id)?.state)
+    }
+
     private fun run(id: String, startedAt: Long) = RunEntity(
         runId = id,
         cycleId = null,

@@ -2,6 +2,7 @@ package com.local.dailyautomation.decision
 
 import android.app.Notification
 import android.app.NotificationChannel
+import com.local.dailyautomation.scheduler.DailyAlarmScheduler
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -21,6 +22,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.delay
+import java.time.Duration
+import java.time.ZonedDateTime
 import kotlinx.coroutines.withContext
 
 class DecisionOverlayService : Service() {
@@ -39,10 +44,32 @@ class DecisionOverlayService : Service() {
         if (intent?.action != ACTION_SHOW) return START_NOT_STICKY
         val cycleId = intent.getStringExtra(EXTRA_CYCLE_ID) ?: return START_NOT_STICKY
         if (activeCycleId != null) return START_NOT_STICKY
+        if (cycleId != java.time.LocalDate.now().toString()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         activeCycleId = cycleId
+        scope.launch(Dispatchers.Main) {
+            val now = ZonedDateTime.now()
+            val midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+            delay(Duration.between(now, midnight).toMillis())
+            stopSelf()
+        }
+        scope.launch(Dispatchers.Main) {
+            AssistantRepository(this@DecisionOverlayService).observePromptAllowed(cycleId).collect { allowed ->
+                if (!settling) {
+                    if (!allowed) stopSelf()
+                    else if (overlay == null) showPrompt()
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun showPrompt() {
         if (!Settings.canDrawOverlays(this)) {
             settle(Decision.RUN_LATER)
-            return START_NOT_STICKY
+            return
         }
         overlay = DecisionOverlayView(this, ::settle).also {
             it.updateCountdown(DECISION_TIMEOUT_MILLIS)
@@ -55,12 +82,12 @@ class DecisionOverlayService : Service() {
 
             override fun onFinish() = settle(DecisionPolicy.timeoutDecision())
         }.start()
-        return START_NOT_STICKY
     }
 
     private fun settle(decision: Decision) {
         val cycleId = activeCycleId ?: return
         if (settling) return
+        if (cycleId != java.time.LocalDate.now().toString()) { stopSelf(); return }
         if (decision == Decision.RUN_NOW) {
             val missing = AutomationRuntime.blockingPermission(this)
             if (missing != null) {
@@ -84,9 +111,10 @@ class DecisionOverlayService : Service() {
         overlay?.remove()
         overlay = null
         scope.launch {
-            val state = if (decision == Decision.ALL_COMPLETED) BatchState.COMPLETED else BatchState.MANUAL_ONLY
-            AssistantRepository(this@DecisionOverlayService)
-                .markDecision(cycleId, decision.name, state.name)
+            val repo = AssistantRepository(this@DecisionOverlayService)
+            if (decision == Decision.RUN_LATER) repo.deferCycle(cycleId, System.currentTimeMillis())
+            else repo.markDecision(cycleId, decision.name, BatchState.COMPLETED.name)
+            DailyAlarmScheduler(this@DecisionOverlayService).syncReminder()
             withContext(Dispatchers.Main) { finishDecision(cycleId, decision) }
         }
     }

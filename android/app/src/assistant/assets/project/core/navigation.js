@@ -148,6 +148,19 @@ function isXianyuPublishedPage(values) {
     (pageText.indexOf("在卖") >= 0 || pageText.indexOf("草稿") >= 0 || pageText.indexOf("已下架") >= 0);
 }
 
+function clickXianyuEntry(label, node) {
+  if (String(currentPackage() || "") !== "com.taobao.idlefish") return false;
+  if (node) {
+    const b = node.bounds();
+    if (b && b.width()>0 && b.height()>0 && b.width()<device.width*0.45 &&
+        b.height()<device.height*0.16 && (label !== "我的" || b.top>device.height*0.85)) {
+      return !!click(b.centerX(), b.centerY());
+    }
+  }
+  const found = require("./xianyu-ocr.js").navigationLabel(label);
+  return !!found && String(currentPackage() || "") === "com.taobao.idlefish" && !!click(found.x,found.y);
+}
+
 function openXianyuPublishedItems() {
   if (isXianyuPublishedPage()) return true;
   // On this Xiaomi build, launching the package can leave the existing task
@@ -163,19 +176,11 @@ function openXianyuPublishedItems() {
   if (isXianyuPublishedPage()) return true;
   if (String(currentPackage() || "") !== "com.taobao.idlefish") return false;
   const mine = selectors.exactNode("我的") || selectors.exactNode("我");
-  // The label itself sits immediately above Android's gesture area. Tap the
-  // icon in the same precisely identified bottom-tab cell instead.
-  // Flutter may merge the complete bottom bar into one semantics node. Use
-  // the fixed safe center of the identified right-most tab when no exact
-  // child node exists.
-  if (mine) {
-    if (!clickNavigationNode(mine, true, -80)) return false;
-  } else if (!click(Math.floor(device.width * 0.9), Math.floor(device.height * 0.955))) return false;
+  if (!clickXianyuEntry("我的",mine)) return false;
   if (isXianyuPublishedPage()) return true;
   // Prefer the small exact entry. Flutter sometimes exposes only a full-page
   // semantics node containing the words "我发布的"; clicking that node's
-  // center opens unrelated content. If no exact node arrives, use the fixed
-  // center of the first "我的交易" cell verified on the target phone.
+  // center opens unrelated content. Locate the visible label using OCR instead.
   // A merged Flutter semantics node can prove the mine page is loaded without
   // ever exposing an exact entry. Don't wait the full exact-node timeout when
   // both mine-page markers have already arrived and remain stable.
@@ -210,9 +215,7 @@ function openXianyuPublishedItems() {
     sleep(150);
   }
   if (!entryReady) return false;
-  if (published) {
-    if (!clickNavigationNode(published, true)) return false;
-  } else if (!click(Math.floor(device.width * 0.115), Math.floor(device.height * 0.35))) return false;
+  if (!clickXianyuEntry("我发布的",published)) return false;
   const deadline = Date.now() + 8000;
   while (Date.now() < deadline) {
     if (isXianyuPublishedPage()) return true;

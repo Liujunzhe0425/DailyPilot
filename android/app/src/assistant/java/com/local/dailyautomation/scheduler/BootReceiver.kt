@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != ACTION_QUICK_BOOT) return
+        if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, ACTION_QUICK_BOOT)) return
         reschedule(context)
     }
 
@@ -19,7 +19,10 @@ class BootReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                AssistantRepository(context).getConfig()?.let { DailyAlarmScheduler(context).scheduleNext(it) }
+                val repo = AssistantRepository(context)
+                repo.restoreInterruptedPrompt(java.time.LocalDate.now().toString(), System.currentTimeMillis())
+                repo.getConfig()?.let { DailyAlarmScheduler(context).scheduleNext(it) }
+                com.local.dailyautomation.unlock.UnlockGate(context, repo).resumeWaitingCycles()
             } finally {
                 pendingResult.finish()
             }

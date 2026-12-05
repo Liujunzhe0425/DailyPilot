@@ -30,9 +30,21 @@ class DashboardActivity : AppCompatActivity() {
         setContentView(binding.root)
         lifecycleScope.launch {
             seedIfNeeded()
+            val now = System.currentTimeMillis()
+            val startedAt = now - (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
+            val day = LocalDate.now().toString()
+            val shownAt = repository.getCycle(day)?.decisionShownAt
+            if (shownAt != null && shownAt < startedAt && !AutomationRuntime.isRunning()) {
+                repository.restoreInterruptedPrompt(day, now)
+            }
+            repository.getConfig()?.let { DailyAlarmScheduler(this@DashboardActivity).scheduleNext(it) }
+            com.local.dailyautomation.unlock.UnlockGate(this@DashboardActivity).resumeWaitingCycles()
             showLatestTodayStatus()
         }
-        binding.automationMasterSwitch.setOnCheckedChangeListener { _, checked -> lifecycleScope.launch { updateMaster(checked) } }
+        binding.automationMasterSwitch.setOnClickListener {
+            val enabled = binding.automationMasterSwitch.isChecked
+            lifecycleScope.launch { updateMaster(enabled) }
+        }
         binding.runAll.setOnClickListener { runEnabled(TriggerKind.RUN_ALL_MANUAL) }
         binding.refreshStatus.setOnClickListener { refreshTodayStatus() }
         binding.manageModules.setOnClickListener { startActivity(Intent(this, ModuleManagementActivity::class.java)) }

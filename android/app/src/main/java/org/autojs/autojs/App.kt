@@ -68,8 +68,10 @@ class App : MultiDexApplication() {
                     InrtPref.syncLaunchConfigWithBuild()
                     InrtShortcuts.syncToExplicitIntents()
                 }
-                setUpDebugEnvironment()
                 if (!AbstractAutoJs.isAssistant) {
+                    // The script editor's crash handler disables accessibility on a main-thread crash.
+                    // DailyPilot uses Android's normal crash handling to preserve the user's choice.
+                    setUpDebugEnvironment()
                     setUpLeakCanary()
                 }
 

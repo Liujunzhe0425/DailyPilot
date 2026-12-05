@@ -16,6 +16,12 @@ interface AppConfigDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(config: AppConfigEntity)
+
+    @Query("UPDATE app_config SET repeatReminders = :enabled WHERE id = 1")
+    suspend fun setRepeatEnabled(enabled: Boolean)
+
+    @Query("UPDATE app_config SET repeatMinutes = :minutes WHERE id = 1")
+    suspend fun setRepeatMinutes(minutes: Int)
 }
 
 @Dao
@@ -44,8 +50,22 @@ interface CycleDao {
     @Query("SELECT * FROM cycle WHERE state = 'WAITING_UNLOCK' AND decisionShownAt IS NULL AND decision IS NULL")
     suspend fun waitingForUnlock(): List<CycleEntity>
 
-    @Query("UPDATE cycle SET decisionShownAt = :shownAt, state = 'AWAITING_DECISION' WHERE cycleId = :cycleId AND decisionShownAt IS NULL AND decision IS NULL")
+    @Query("""SELECT EXISTS(SELECT 1 FROM cycle, app_config WHERE cycleId = :cycleId
+        AND state = 'AWAITING_DECISION' AND app_config.id = 1 AND automationEnabled = 1
+        AND (reminderAnchor IS NULL OR repeatReminders = 1))""")
+    fun observePromptAllowed(cycleId: String): Flow<Boolean>
+
+    @Query("UPDATE cycle SET decisionShownAt = :shownAt, state = 'AWAITING_DECISION' WHERE cycleId = :cycleId AND state = 'WAITING_UNLOCK' AND decisionShownAt IS NULL AND decision IS NULL")
     suspend fun claimDecisionOverlay(cycleId: String, shownAt: Long): Int
+
+    @Query("UPDATE cycle SET decision = 'RUN_LATER', state = 'WAITING_REPEAT', reminderAnchor = :now WHERE cycleId = :id AND state = 'AWAITING_DECISION'")
+    suspend fun defer(id: String, now: Long): Int
+
+    @Query("UPDATE cycle SET state = 'WAITING_UNLOCK', decision = NULL, decisionShownAt = NULL WHERE cycleId = :id AND state = 'WAITING_REPEAT' AND reminderAnchor = :anchor")
+    suspend fun repeatDue(id: String, anchor: Long): Int
+
+    @Query("UPDATE cycle SET state = 'WAITING_REPEAT', decision = 'RUN_LATER', reminderAnchor = :now WHERE cycleId = :id AND reminderAnchor IS NOT NULL AND state IN ('WAITING_UNLOCK','AWAITING_DECISION','RUNNING')")
+    suspend fun rearm(id: String, now: Long): Int
 
     @Query("UPDATE cycle SET decision = :decision, state = :state WHERE cycleId = :cycleId")
     suspend fun markDecision(cycleId: String, decision: String, state: String): Int
@@ -80,6 +100,11 @@ interface RunDao {
 
 @Dao
 interface ModuleRunDao {
+    @Query("""SELECT COUNT(*) FROM module_config c WHERE c.enabled = 1 AND NOT EXISTS (
+        SELECT 1 FROM module_run m WHERE m.moduleId = c.moduleId AND m.startedAt >= :start AND m.startedAt < :end
+        AND m.finishedAt IS NOT NULL AND m.outcome IN ('SUCCEEDED','ALREADY_COMPLETED'))""")
+    suspend fun unfinishedEnabled(start: Long, end: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(result: ModuleRunEntity)
 

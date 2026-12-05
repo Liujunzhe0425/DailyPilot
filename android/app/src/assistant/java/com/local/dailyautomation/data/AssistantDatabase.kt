@@ -14,7 +14,7 @@ import androidx.room.RoomDatabase
         ModuleRunEntity::class,
         FailureScreenshotEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AssistantDatabase : RoomDatabase() {
@@ -33,7 +33,13 @@ abstract class AssistantDatabase : RoomDatabase() {
                 context.applicationContext,
                 AssistantDatabase::class.java,
                 "daily-automation.db",
-            ).build().also { instance = it }
+            ).addMigrations(object : androidx.room.migration.Migration(1, 2) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE app_config ADD COLUMN repeatReminders INTEGER NOT NULL DEFAULT 1")
+                    db.execSQL("ALTER TABLE app_config ADD COLUMN repeatMinutes INTEGER NOT NULL DEFAULT 60")
+                    db.execSQL("ALTER TABLE cycle ADD COLUMN reminderAnchor INTEGER")
+                }
+            }).build().also { instance = it }
         }
     }
 }
