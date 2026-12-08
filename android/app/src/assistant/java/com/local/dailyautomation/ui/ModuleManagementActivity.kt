@@ -9,6 +9,7 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.local.dailyautomation.data.AssistantRepository
+import com.local.dailyautomation.scheduler.DailyAlarmScheduler
 import com.local.dailyautomation.ui.adapters.ModuleAdapter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -21,7 +22,10 @@ class ModuleManagementActivity : AppCompatActivity() {
         val binding = ActivityModuleManagementBinding.inflate(layoutInflater)
         setContentView(binding.root)
         val adapter = ModuleAdapter(
-            onToggle = { id, enabled -> lifecycleScope.launch { repository.setModuleEnabled(id, enabled) } },
+            onToggle = { id, enabled -> lifecycleScope.launch {
+                repository.setModuleEnabled(id, enabled)
+                DailyAlarmScheduler(this@ModuleManagementActivity).syncReminder()
+            } },
             onRun = { id -> lifecycleScope.launch {
                 val runtime = com.local.dailyautomation.runtime.AutomationRuntime
                 runtime.blockingPermission(this@ModuleManagementActivity)?.let { message ->

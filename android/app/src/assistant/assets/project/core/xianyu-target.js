@@ -22,7 +22,8 @@ function find(frame) {
   const lines = all.filter(function(b){return b.bottom-b.top < w*0.16 && b.right-b.left < w*0.75;});
   function exact(regex) {return lines.filter(function(b){return regex.test(compact(b.text)) && b.confidence >= 0.5;});}
   const headers = exact(/^我发布的$/);
-  const daily = exact(/^今日[数教]据[0ⓘ]?$/);
+  // The circled information icon is sometimes joined to the heading as a Latin o.
+  const daily = exact(/^今日[数教]据[0oOⓘ○]?$/);
   const tabs = exact(/^(?:(?:草稿|已下架|在卖)\d*)+$/);
   const exposure = exact(/^宝贝曝光$/), views = exact(/^宝贝浏览$/);
   // Older Flutter versions group the title and all daily statistics into two nodes.

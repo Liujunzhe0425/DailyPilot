@@ -24,6 +24,29 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+// Each writable module classifies the live page before acting. Only its explicit
+// postcondition can finish a run without an additional read-only verification.
+internal suspend fun runModuleCommand(readOnly: Boolean, dispatch: suspend (ModulePhase) -> ModuleResponse): RuntimeModuleResult {
+    val response = dispatch(if (readOnly) ModulePhase.PROBE else ModulePhase.EXECUTE)
+    val message = response.message
+    return when {
+        response.state == "COMPLETED_TODAY" -> RuntimeModuleResult(ModuleOutcome.ALREADY_COMPLETED, message)
+        response.state == "MANUAL_VERIFICATION_REQUIRED" -> RuntimeModuleResult(ModuleOutcome.MANUAL_VERIFICATION_REQUIRED, message)
+        readOnly && response.state == "NOT_COMPLETED" -> RuntimeModuleResult(ModuleOutcome.NOT_COMPLETED, message)
+        !readOnly && response.state == "VERIFIED_AFTER_ACTION" -> RuntimeModuleResult(ModuleOutcome.SUCCEEDED, message)
+        !readOnly && (response.state == "EXECUTED" || response.state == "FAILED" &&
+            (message.orEmpty().contains("POSTCONDITION") || message == "free-polish-result-unconfirmed")) -> {
+            val verified = dispatch(ModulePhase.VERIFY)
+            when (verified.state) {
+                "COMPLETED_TODAY" -> RuntimeModuleResult(ModuleOutcome.SUCCEEDED, verified.message)
+                "MANUAL_VERIFICATION_REQUIRED" -> RuntimeModuleResult(ModuleOutcome.MANUAL_VERIFICATION_REQUIRED, verified.message)
+                else -> RuntimeModuleResult(ModuleOutcome.FAILED, verified.message ?: message)
+            }
+        }
+        else -> RuntimeModuleResult(ModuleOutcome.FAILED, message, response.retryable)
+    }
+}
+
 object AutomationRuntime {
     private var coordinator: BatchCoordinator? = null
     private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -38,21 +61,9 @@ object AutomationRuntime {
         val bridge = AutoJsEngineBridge(context)
         val repository = AssistantRepository(context)
         val runner = RuntimeModuleRunner { runId, moduleId, readOnly ->
-            val deadline = System.currentTimeMillis() + PHASE_TIMEOUT_MILLIS
-            val probe = bridge.execute(ModuleCommand(runId, moduleId, ModulePhase.PROBE, deadline, true))
-            val result = when (probe.state) {
-                "COMPLETED_TODAY" -> RuntimeModuleResult(ModuleOutcome.ALREADY_COMPLETED, probe.message)
-                "MANUAL_VERIFICATION_REQUIRED" -> RuntimeModuleResult(ModuleOutcome.MANUAL_VERIFICATION_REQUIRED, probe.message)
-                "NOT_COMPLETED" -> if (readOnly) RuntimeModuleResult(ModuleOutcome.NOT_COMPLETED, probe.message) else {
-                    val execute = bridge.execute(ModuleCommand(runId, moduleId, ModulePhase.EXECUTE, System.currentTimeMillis() + PHASE_TIMEOUT_MILLIS, false))
-                    if (execute.state == "MANUAL_VERIFICATION_REQUIRED") RuntimeModuleResult(ModuleOutcome.MANUAL_VERIFICATION_REQUIRED, execute.message)
-                    else {
-                        val verify = bridge.execute(ModuleCommand(runId, moduleId, ModulePhase.VERIFY, System.currentTimeMillis() + PHASE_TIMEOUT_MILLIS, true))
-                        if (verify.state in setOf("COMPLETED_TODAY", "SUCCEEDED")) RuntimeModuleResult(ModuleOutcome.SUCCEEDED, verify.message)
-                        else RuntimeModuleResult(ModuleOutcome.FAILED, verify.message, verify.retryable)
-                    }
-                }
-                else -> RuntimeModuleResult(ModuleOutcome.FAILED, probe.message, probe.retryable)
+            val result = runModuleCommand(readOnly) { phase ->
+                bridge.execute(ModuleCommand(runId, moduleId, phase, System.currentTimeMillis() + PHASE_TIMEOUT_MILLIS,
+                    readOnly = phase != ModulePhase.EXECUTE))
             }
             result.also {
                 if (!readOnly && it.outcome in setOf(ModuleOutcome.FAILED, ModuleOutcome.MANUAL_VERIFICATION_REQUIRED)) {
@@ -97,7 +108,7 @@ object AutomationRuntime {
             val notifications = RunNotificationManager(context)
             var previous = 0
             while (true) {
-                val run = repository.allRuns().firstOrNull { it.runId == runId } ?: break
+                val run = repository.getRun(runId) ?: break
                 val results = repository.moduleRuns(runId)
                 val completed = results.count { it.finishedAt != null }
                 previous = ProgressCalculator.calculate(moduleIds.size, completed, 0.0, previous, run.finishedAt != null && run.state == "COMPLETED")
@@ -107,10 +118,8 @@ object AutomationRuntime {
                     tracker.stop()
                     val today = java.time.LocalDate.now().toString()
                     val cycle = repository.getCycle(today)
-                    if (cycle?.reminderAnchor != null && cycle.state != "COMPLETED") {
-                        if (repository.enabledModulesCompletedToday()) {
-                            repository.markDecision(today, "ALL_COMPLETED", "COMPLETED")
-                        } else if (cycleId == today) {
+                    if (cycle != null) {
+                        if (cycleId == today && cycle.reminderAnchor != null && !repository.finishCycleIfComplete(today)) {
                             repository.rearmCycle(today, System.currentTimeMillis())
                         }
                         com.local.dailyautomation.scheduler.DailyAlarmScheduler(context).syncReminder()

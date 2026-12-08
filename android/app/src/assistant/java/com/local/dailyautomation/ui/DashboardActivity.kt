@@ -104,7 +104,7 @@ class DashboardActivity : AppCompatActivity() {
             return@launch
         }
         while (true) {
-            val run = repository.allRuns().firstOrNull { it.runId == runId }
+            val run = repository.getRun(runId)
             val results = repository.moduleRuns(runId).associateBy { it.moduleId }
             binding.todayStatus.text = modules.joinToString("\n") { module ->
                 val result = results[module.moduleId]

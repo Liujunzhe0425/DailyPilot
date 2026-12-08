@@ -232,32 +232,22 @@ class RhinoPollingTest {
         """))
     }
 
-    @Test fun `merged mine entry waits for late markers without retaining the first null`() {
-        assertEquals("true", evaluate("navigation", """
-            var page = 'launcher';
-            var selectorsStub = {
-                exactNode:function(){return null;}, firstExactNode:function(){return null;},
+    @Test fun `merged profile observes late OCR and taps the identified entry once`() {
+        assertEquals("published:1", evaluate("navigation", """
+            var page='mine', taps=0;
+            var selectorsStub={
+                firstExactNode:function(){return null;}, nodesContaining:function(){return [];},
                 firstNodeContaining:function(label){
-                    if(page === 'published' && (label === '我发布的' || label === '在卖')) return {};
-                    if(page === 'mine' && now >= 6000 && (label === '我的交易' || label === '我发布的')) return {};
+                    if(page === 'published' && ['今日数据','我发布的','草稿','已下架'].indexOf(label)>=0) return {};
+                    if(page === 'mine' && label==='我的交易')return {};
                     return null;
                 }
             };
-            function require(name){return name.indexOf('selectors') >= 0 ? selectorsStub :
-                {navigationLabel:function(label){return label === '我的' ? {x:1280,y:3090} : {x:200,y:1160};}};}
-            var device = {width:1440,height:3200};
-            function home(){page='launcher';}
-            function currentPackage(){return page === 'launcher' ? 'com.miui.home' : 'com.taobao.idlefish';}
-            var icon = {bounds:function(){return {left:100,top:300,right:300,bottom:600,
-                width:function(){return 200;},height:function(){return 300;}};},
-                clickable:function(){return true;},click:function(){page='home';return true;},
-                desc:function(){return '闲鱼';}};
-            function desc(){return {findOnce:function(){return icon;}};}
-            function text(){return {findOnce:function(){return null;}};}
-            function click(x,y){if(y > 2900) page='mine'; else page='published'; return true;}
-        """, """
-            var opened = openXianyuPublishedItems();
-            String(opened && page === 'published' && now >= 6300 && now < 6600);
-        """))
+            var readerStub={read:function(){return now;},
+                navigationState:function(at){return at>=6000 ? {entry:{x:199,y:1191}} : {};}};
+            function require(name){return name.indexOf('selectors')>=0 ? selectorsStub : readerStub;}
+            function currentPackage(){return 'com.taobao.idlefish';}
+            function click(x,y){if(x!==199 || y!==1191 || now<6000) throw 'unsafe'; taps++; page='published'; return true;}
+        """, """openXianyuPublishedItems()+':'+taps"""))
     }
 }

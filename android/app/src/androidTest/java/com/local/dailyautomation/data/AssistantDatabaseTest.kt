@@ -4,7 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,6 +81,42 @@ class AssistantDatabaseTest {
         assertFalse(repository.repeatDue(id, 5L))
         repository.restoreInterruptedPrompt(id, 6L)
         assertEquals("COMPLETED", repository.getCycle(id)?.state)
+    }
+
+    @Test
+    fun verifiedModulesAcrossBatchesControlPromptAndScheduledSelection(): Unit = runBlocking {
+        val date = LocalDate.now()
+        val id = date.toString()
+        val start = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        repository.saveConfig(AppConfigEntity(automationEnabled = true, runMinuteOfDay = 870, failureScreenshotsEnabled = true))
+        repository.seedModules(listOf(ModuleConfigEntity("a", true, 0), ModuleConfigEntity("b", true, 1),
+            ModuleConfigEntity("disabled", false, 2)))
+        repository.createCycle(id, start, "WAITING_UNLOCK")
+        assertTrue(repository.claimDecisionOverlay(id, start))
+        suspend fun record(runId: String, module: String, at: Long, outcome: String, finished: Long? = at) {
+            repository.upsertRun(run(runId, at))
+            repository.recordModuleResult(ModuleRunEntity(runId, module, outcome, at, finished, 0, null))
+        }
+        record("yesterday", "b", start - 20, "SUCCEEDED")
+        record("unfinished", "b", start, "SUCCEEDED", null)
+        record("failed", "b", start, "FAILED")
+        record("probe", "b", start, "NOT_COMPLETED")
+        record("manual", "a", start, "SUCCEEDED")
+        assertTrue(repository.observePromptAllowed(id).first())
+        assertFalse(repository.finishCycleIfComplete(id))
+        assertEquals(listOf("b"), repository.claimScheduledModules(id))
+        repository.restoreFailedStart(id)
+        repository.deferCycle(id, start + 100)
+        assertTrue(repository.repeatDue(id, start + 100))
+        assertTrue(repository.claimDecisionOverlay(id, start + 200))
+        record("live-check", "b", start + 201, "ALREADY_COMPLETED")
+        assertFalse(repository.observePromptAllowed(id).first())
+        assertTrue(repository.claimScheduledModules(id).isEmpty())
+        assertTrue(repository.finishCycleIfComplete(id))
+        repository.restoreFailedStart(id)
+        assertEquals("COMPLETED", repository.getCycle(id)?.state)
+        assertFalse(repository.repeatDue(id, start + 100))
+        assertFalse(repository.finishCycleIfComplete(date.minusDays(1).toString()))
     }
 
     private fun run(id: String, startedAt: Long) = RunEntity(

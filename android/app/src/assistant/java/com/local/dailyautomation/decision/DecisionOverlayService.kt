@@ -2,7 +2,6 @@ package com.local.dailyautomation.decision
 
 import android.app.Notification
 import android.app.NotificationChannel
-import com.local.dailyautomation.scheduler.DailyAlarmScheduler
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -13,7 +12,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
 import com.local.dailyautomation.data.AssistantRepository
-import com.local.dailyautomation.domain.BatchState
+import com.local.dailyautomation.scheduler.DailyAlarmScheduler
 import com.local.dailyautomation.domain.TriggerKind
 import com.local.dailyautomation.runtime.AutomationRuntime
 import com.local.dailyautomation.notification.RunNotificationManager
@@ -112,20 +111,22 @@ class DecisionOverlayService : Service() {
         overlay = null
         scope.launch {
             val repo = AssistantRepository(this@DecisionOverlayService)
-            if (decision == Decision.RUN_LATER) repo.deferCycle(cycleId, System.currentTimeMillis())
-            else repo.markDecision(cycleId, decision.name, BatchState.COMPLETED.name)
+            repo.deferCycle(cycleId, System.currentTimeMillis())
             DailyAlarmScheduler(this@DecisionOverlayService).syncReminder()
             withContext(Dispatchers.Main) { finishDecision(cycleId, decision) }
         }
     }
 
     private suspend fun startScheduledRun(cycleId: String) {
+        val repository = AssistantRepository(this@DecisionOverlayService)
         try {
-            val repository = AssistantRepository(this@DecisionOverlayService)
-            val modules = repository.getModules().filter { it.enabled }.sortedBy { it.sortOrder }.map { it.moduleId }
-            check(modules.isNotEmpty()) { "没有已启用的模块" }
+            val modules = repository.claimScheduledModules(cycleId)
+            if (modules.isEmpty()) {
+                DailyAlarmScheduler(this).syncReminder()
+                withContext(Dispatchers.Main) { stopSelf() }
+                return
+            }
             AutomationRuntime.start(this@DecisionOverlayService, TriggerKind.SCHEDULED, modules, cycleId)
-            repository.markDecision(cycleId, Decision.RUN_NOW.name, BatchState.RUNNING.name)
             withContext(Dispatchers.Main) {
                 activeCycleId = null
                 overlay?.remove()
@@ -133,6 +134,7 @@ class DecisionOverlayService : Service() {
                 finishDecision(cycleId, Decision.RUN_NOW)
             }
         } catch (error: Throwable) {
+            repository.restoreFailedStart(cycleId)
             Log.e(TAG, "Unable to start scheduled automation for $cycleId", error)
             val message = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
             withContext(Dispatchers.Main) {

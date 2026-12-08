@@ -66,6 +66,7 @@ function findWeihudaTarget(image) {
 }
 
 function probeWeihuda() {
+  if (String(currentPackage() || "") !== "com.tencent.mm") return { state:"UNKNOWN", detail:"wrong-package" };
   let image = null;
   try {
     image = automator.captureScreen();
@@ -344,6 +345,10 @@ function clickWeihudaSign() {
 }
 
 function clickCouponClaim(options) {
+  // A cold load can spend the probe budget locating the card. Start a
+  // separate bounded budget for fresh pre-click and post-click observations.
+  couponOcrCalls = 0;
+  couponOcrSpentMs = 0;
   const settings = options || {};
   if (String(currentPackage() || "") !== "com.tencent.mm") throw new Error("VISUAL_PRECONDITION:wrong-package");
   let image = null;

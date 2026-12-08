@@ -137,91 +137,103 @@ function openWechatDesktopShortcut(shortcutLabels, readyMarkers, readyProbe) {
   return openDesktopShortcut(shortcutLabels, "com.tencent.mm", readyMarkers, readyProbe);
 }
 
-function isXianyuPublishedPage(values) {
-  if (String(currentPackage() || "") !== "com.taobao.idlefish") return false;
-  const publishedNode = selectors.firstNodeContaining("我发布的") || selectors.firstNodeContaining("今日数据");
-  const tabNode = selectors.firstNodeContaining("在卖") || selectors.firstNodeContaining("草稿") ||
-    selectors.firstNodeContaining("已下架");
-  if (publishedNode && tabNode) return true;
-  const pageText = (values || []).join("\n");
-  return pageText.indexOf("我发布的") >= 0 &&
-    (pageText.indexOf("在卖") >= 0 || pageText.indexOf("草稿") >= 0 || pageText.indexOf("已下架") >= 0);
+const fishPackage = "com.taobao.idlefish";
+
+function isXianyuPublishedPage() {
+  if (String(currentPackage() || "") !== fishPackage) return false;
+  // Both the profile and the listing manager contain “我发布的”.
+  return !!(selectors.firstNodeContaining("今日数据") && selectors.firstNodeContaining("我发布的") &&
+    selectors.firstNodeContaining("草稿") && selectors.firstNodeContaining("已下架"));
 }
 
-function clickXianyuEntry(label, node) {
-  if (String(currentPackage() || "") !== "com.taobao.idlefish") return false;
-  if (node) {
-    const b = node.bounds();
-    if (b && b.width()>0 && b.height()>0 && b.width()<device.width*0.45 &&
-        b.height()<device.height*0.16 && (label !== "我的" || b.top>device.height*0.85)) {
-      return !!click(b.centerX(), b.centerY());
-    }
+function compactBox(node, maxWidth, maxHeight) {
+  if (!node) return null;
+  const b = node.bounds();
+  return b && b.left >= 0 && b.top >= 0 && b.right <= device.width && b.bottom <= device.height &&
+    b.width() > 0 && b.height() > 0 && b.width() <= device.width*maxWidth &&
+    b.height() <= device.height*maxHeight ? b : null;
+}
+
+function fishTab() {
+  const node = selectors.firstExactNode("我的") || selectors.firstExactNode("我");
+  const b = compactBox(node, 0.35, 0.11);
+  if (!b || b.top < device.height*0.85) return null;
+  // In the current native tab bar the text alone lies against the system
+  // gesture strip. Prefer the actual “我的，…选中状态” control when exposed.
+  const parent = node.parent();
+  const pb = compactBox(parent, 0.35, 0.12);
+  if (pb && pb.top > device.height*0.85 && parent.clickable() && /^我的[，,]/.test(String(parent.desc() || ""))) {
+    return {node:parent, x:pb.centerX(), y:pb.centerY()};
   }
-  const found = require("./xianyu-ocr.js").navigationLabel(label);
-  return !!found && String(currentPackage() || "") === "com.taobao.idlefish" && !!click(found.x,found.y);
+  return {x:b.centerX(),y:b.centerY()};
 }
 
+function tradeEntry() {
+  const nodes = selectors.nodesContaining("我发布的");
+  let best = null;
+  let ambiguous = false;
+  nodes.forEach(function(n) {
+    const b = compactBox(n, 0.34, 0.10);
+    if (!b || !n.enabled() || !n.visibleToUser()) return;
+    const explicit = function(v){return /^我发布的(?:\s*\d+\+?)?(?:[，,]\s*按钮)?$/.test(String(v || "").trim());};
+    if (!explicit(n.text()) && !explicit(n.desc())) return;
+    // The clickable cell and its child label overlap. Two separate cells
+    // are ambiguous even when both have the same accessible name.
+    if (best && !(best.b.left<b.right && best.b.right>b.left && best.b.top<b.bottom && best.b.bottom>b.top)) ambiguous=true;
+    if (!best || (n.clickable() && !best.node)) best={b:b, node:n.clickable()?n:null, x:b.centerX(), y:b.centerY()};
+  });
+  return ambiguous ? null : best;
+}
+
+function tapFishNavigation(target) {
+  if (String(currentPackage() || "") !== fishPackage) return false;
+  const modal = ["确认支付","立即支付","付款方式","确认购买","验证码","安全验证"].some(function(label) {
+    return !!selectors.firstNodeContaining(label);
+  });
+  if (modal || String(currentPackage() || "") !== fishPackage) return false;
+  return !!((target.node && target.node.click()) || click(target.x,target.y));
+}
+
+// Return the stage on failure so history distinguishes an unreadable shortcut
+// from a transition that never opened the listing manager.
 function openXianyuPublishedItems() {
-  if (isXianyuPublishedPage()) return true;
-  // On this Xiaomi build, launching the package can leave the existing task
-  // in the background. The launcher icon path is slower but proven reliable.
-  if (!openDesktopShortcut(["闲鱼"], "com.taobao.idlefish", [], function () {
-    if (isXianyuPublishedPage()) return true;
-    const mine = selectors.firstExactNode("我的") || selectors.firstExactNode("我");
-    if (!mine) return false;
-    const bounds = mine.bounds();
-    return bounds && bounds.top >= device.height * 0.90 && bounds.width() < device.width * 0.4 &&
-      bounds.height() < device.height * 0.1;
-  }, 1800)) return false;
-  if (isXianyuPublishedPage()) return true;
-  if (String(currentPackage() || "") !== "com.taobao.idlefish") return false;
-  const mine = selectors.exactNode("我的") || selectors.exactNode("我");
-  if (!clickXianyuEntry("我的",mine)) return false;
-  if (isXianyuPublishedPage()) return true;
-  // Prefer the small exact entry. Flutter sometimes exposes only a full-page
-  // semantics node containing the words "我发布的"; clicking that node's
-  // center opens unrelated content. Locate the visible label using OCR instead.
-  // A merged Flutter semantics node can prove the mine page is loaded without
-  // ever exposing an exact entry. Don't wait the full exact-node timeout when
-  // both mine-page markers have already arrived and remain stable.
-  const entryDeadline = Date.now() + 8000;
-  let published = null;
-  let mergedReadySince = 0;
-  let entryReady = false;
-  let entryBounds = null;
-  let mergedReady = false;
-  while (Date.now() < entryDeadline) {
-    if (String(currentPackage() || "") !== "com.taobao.idlefish") return false;
-    if (isXianyuPublishedPage()) return true;
-    published = selectors.firstExactNode("我发布的");
-    if (published) {
-      entryBounds = published.bounds();
-      if (entryBounds && entryBounds.width() > 0 && entryBounds.height() > 0 &&
-        entryBounds.bottom > 0 && entryBounds.top < device.height &&
-        entryBounds.right > 0 && entryBounds.left < device.width &&
-        entryBounds.width() < device.width * 0.45 && entryBounds.height() < device.height * 0.2) {
-        entryReady = true;
-        break;
-      }
-      published = null;
+  if (String(currentPackage() || "") !== fishPackage &&
+      !openDesktopShortcut(["闲鱼"], fishPackage, [], function() {
+        return !!fishTab() || isXianyuPublishedPage() || !!selectors.firstNodeContaining("我的交易");
+      }, 1800)) return "xianyu-launcher-not-ready";
+  let deadline = Date.now() + 8000;
+  let mineTapped = false, entryTapped = false, profileSeen = false;
+  let nextOcr = Date.now() + 250;
+  const reader = require("./xianyu-ocr.js");
+  do {
+    if (String(currentPackage() || "") !== fishPackage) return "xianyu-left-app";
+    if (isXianyuPublishedPage()) return "published";
+    var profile = !entryTapped && !!selectors.firstNodeContaining("我的交易");
+    profileSeen = profileSeen || profile;
+    var entry = profile && selectors.firstNodeContaining("我卖出的") ? tradeEntry() : null;
+    var mine = !profileSeen && !mineTapped && !entryTapped ? fishTab() : null;
+    if (!entry && !mine && Date.now() >= nextOcr) {
+      var seen = reader.navigationState(reader.read());
+      nextOcr = Date.now() + 650;
+      if (seen.blocked) return "xianyu-navigation-unsafe-or-ambiguous";
+      if (seen.published) return "published";
+      profileSeen = profileSeen || !!seen.profile || !!seen.entry;
+      if (!entryTapped) entry = seen.entry;
+      if (!profileSeen && !mineTapped && !entryTapped) mine = seen.mine;
     }
-    mergedReady = selectors.firstNodeContaining("我的交易") && selectors.firstNodeContaining("我发布的");
-    if (mergedReady) {
-      if (mergedReadySince === 0) mergedReadySince = Date.now();
-      if (Date.now() - mergedReadySince >= 300) { entryReady = true; break; }
-    } else {
-      mergedReadySince = 0;
+    if (entry) {
+      if (!tapFishNavigation(entry)) return "xianyu-trade-entry-tap-failed";
+      entryTapped = true;
+      deadline = Date.now() + 8000;
+    } else if (mine) {
+      if (!tapFishNavigation(mine)) return "xianyu-profile-tab-tap-failed";
+      mineTapped = true;
+      deadline = Date.now() + 8000;
     }
     sleep(150);
-  }
-  if (!entryReady) return false;
-  if (!clickXianyuEntry("我发布的",published)) return false;
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    if (isXianyuPublishedPage()) return true;
-    sleep(150);
-  }
-  return false;
+  } while (Date.now() < deadline);
+  if (entryTapped) return "xianyu-listing-transition-timeout";
+  return profileSeen || mineTapped ? "xianyu-trade-entry-not-found" : "xianyu-profile-tab-not-found";
 }
 
 function captureFailureEvidence(path) {

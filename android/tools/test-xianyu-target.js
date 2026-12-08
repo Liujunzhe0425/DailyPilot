@@ -10,6 +10,8 @@ const control=box("一键擦亮\n+5曝光",84,714,315,122);
 const paid=box("加曝光",427,714,266,126);
 function test(extra) {return find({width:1440,height:3200,lines:panel.concat(extra)});}
 assert.strictEqual(test([control,paid]).state,"NOT_COMPLETED");
+const joinedInfo = panel.map(b => b.text === "今日数据" ? {...b,text:"今日数据o",confidence:0.52} : b);
+assert.strictEqual(find({width:1440,height:3200,lines:joinedInfo.concat([control,paid])}).state,"NOT_COMPLETED");
 assert.strictEqual(test([control,paid]).x,242);
 assert.strictEqual(test([box("一键擦亮",420,740,180,50),box("+5曝光",520,695,100,38)]).x,510);
 assert.strictEqual(test([paid]).state,"UNKNOWN");

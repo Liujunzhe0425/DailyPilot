@@ -16,15 +16,18 @@ function ensurePage() {
 }
 
 function classify(ctx) {
+  let values;
   if (String(currentPackage() || "") === "com.tencent.mm") {
     const currentVisual = vision.probeWeihuda();
     if (currentVisual.state !== "UNKNOWN") return ctx.response(currentVisual.state, currentVisual.detail);
+    values = selectors.visibleTexts();
+    const security = safety.classifySecurityPage(values);
+    if (security) return ctx.response(security, "security-page");
+    if (values.some(function(v){return v.indexOf("当前积分")>=0;})) {
+      if (values.indexOf("已签") >= 0) return ctx.response("COMPLETED_TODAY", "text:已签");
+      if (values.indexOf("签到") >= 0) return ctx.response("NOT_COMPLETED", "text:签到");
+    }
   }
-  let values = selectors.visibleTexts();
-  const security = safety.classifySecurityPage(values);
-  if (security) return ctx.response(security, "security-page");
-  if (values.indexOf("已签") >= 0) return ctx.response("COMPLETED_TODAY", "text:已签");
-  if (values.indexOf("签到") >= 0) return ctx.response("NOT_COMPLETED", "text:签到");
   let readyVisual = null;
   if (!navigation.openWechatDesktopShortcut(["湖南大学微生活"], ["当前积分", "已签", "签到"], function () {
     const result = vision.probeWeihuda();
@@ -64,7 +67,7 @@ module.exports.execute = function (ctx) {
     // The visual helper revalidates the exact page signature and button color
     // before clicking, so a full accessibility scan adds latency but no safety.
     vision.clickWeihudaSign();
-    return ctx.response("EXECUTED", "clicked-visual:签到");
+    return ctx.response("VERIFIED_AFTER_ACTION", "verified-visual:已签");
   }
   const target = selectors.exactNode("签到");
   if (target) {
@@ -83,7 +86,7 @@ module.exports.execute = function (ctx) {
   const card = compositeSignCard();
   if (!card) {
     vision.clickWeihudaSign();
-    return ctx.response("EXECUTED", "clicked-visual:签到");
+    return ctx.response("VERIFIED_AFTER_ACTION", "verified-visual:已签");
   }
   safety.safeRelativeClick(card, 0.86, 0.50, {
     visibleTexts: selectors.visibleTexts,

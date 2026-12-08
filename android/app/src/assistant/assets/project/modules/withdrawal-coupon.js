@@ -94,20 +94,21 @@ function allCandidates() {
 }
 
 function classify(ctx) {
-  const probeOptions = { immediate: ctx.command.phase === "EXECUTE" || ctx.command.phase === "VERIFY" };
+  const probeOptions = { immediate: ctx.command.phase === "VERIFY" };
+  let values, cards;
   if (String(currentPackage() || "") === "com.tencent.mm") {
     const currentVisual = vision.probeCoupon(probeOptions);
     if (currentVisual.state !== "UNKNOWN") return ctx.response(currentVisual.state, currentVisual.detail);
     if (currentVisual.terminal) return ctx.response("UNKNOWN", currentVisual.detail, false);
+    values = selectors.visibleTexts();
+    const security = safety.classifySecurityPage(values);
+    if (security) return ctx.response(security, "security-page");
+    cards = allCandidates();
+    const claimed = cards.filter(function (card) { return card.claimed; });
+    if (claimed.length === 1) return ctx.response("COMPLETED_TODAY", "claimed:" + claimed[0].amount);
+    const available = cards.filter(function (card) { return !card.claimed && (card.claim || card.relative); });
+    if (available.length === 1) return ctx.response("NOT_COMPLETED", "available:" + available[0].amount);
   }
-  let values = selectors.visibleTexts();
-  const security = safety.classifySecurityPage(values);
-  if (security) return ctx.response(security, "security-page");
-  let cards = allCandidates();
-  const claimed = cards.filter(function (card) { return card.claimed; });
-  if (claimed.length === 1) return ctx.response("COMPLETED_TODAY", "claimed:" + claimed[0].amount);
-  const available = cards.filter(function (card) { return !card.claimed && (card.claim || card.relative); });
-  if (available.length === 1) return ctx.response("NOT_COMPLETED", "available:" + available[0].amount);
   let readyVisual = null;
   if (!navigation.openWechatDesktopShortcut(["微信支付提现笔笔省", "提现笔笔省"], ["提现券"], function () {
     const result = vision.probeCoupon(probeOptions);
@@ -126,7 +127,7 @@ function classify(ctx) {
   if (navigatedClaimed.length === 1) return ctx.response("COMPLETED_TODAY", "claimed:" + navigatedClaimed[0].amount);
   const navigatedAvailable = cards.filter(function (card) { return !card.claimed && (card.claim || card.relative); });
   if (navigatedAvailable.length === 1) return ctx.response("NOT_COMPLETED", "available:" + navigatedAvailable[0].amount);
-  return ctx.response("UNKNOWN", visual.detail || "free-daily-candidate-count:" + available.length, values.length === 0);
+  return ctx.response("UNKNOWN", visual.detail || "free-daily-candidate-count:" + navigatedAvailable.length, values.length === 0);
 }
 
 module.exports.probe = classify;
@@ -139,12 +140,12 @@ module.exports.execute = function (ctx) {
     // immediately before tapping. Avoid two expensive accessibility-tree
     // scans on this canvas-only mini program.
     vision.clickCouponClaim({ semanticOnly: String(state.message || "").indexOf("visual-semantic-") === 0 });
-    return ctx.response("EXECUTED", "claimed-visual:daily-free-coupon");
+    return ctx.response("VERIFIED_AFTER_ACTION", "verified-visual:daily-free-coupon");
   }
   const available = allCandidates().filter(function (card) { return !card.claimed && (card.claim || card.relative); });
   if (available.length === 0) {
     vision.clickCouponClaim();
-    return ctx.response("EXECUTED", "claimed-visual:daily-free-coupon");
+    return ctx.response("VERIFIED_AFTER_ACTION", "verified-visual:daily-free-coupon");
   }
   if (available.length !== 1) return ctx.response("UNKNOWN", "candidate-not-unique", false);
   if (available[0].claim) {

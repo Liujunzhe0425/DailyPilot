@@ -67,6 +67,9 @@ interface CycleDao {
     @Query("UPDATE cycle SET state = 'WAITING_REPEAT', decision = 'RUN_LATER', reminderAnchor = :now WHERE cycleId = :id AND reminderAnchor IS NOT NULL AND state IN ('WAITING_UNLOCK','AWAITING_DECISION','RUNNING')")
     suspend fun rearm(id: String, now: Long): Int
 
+    @Query("UPDATE cycle SET decision = :decision, state = :state WHERE cycleId = :cycleId AND state = :previous")
+    suspend fun transition(cycleId: String, previous: String, state: String, decision: String?): Int
+
     @Query("UPDATE cycle SET decision = :decision, state = :state WHERE cycleId = :cycleId")
     suspend fun markDecision(cycleId: String, decision: String, state: String): Int
 }
@@ -98,12 +101,17 @@ interface RunDao {
     suspend fun startedSince(since: Long): List<RunEntity>
 }
 
+private const val UNFINISHED_MODULES = """SELECT c.moduleId FROM module_config c WHERE c.enabled = 1 AND NOT EXISTS (
+    SELECT 1 FROM module_run m WHERE m.moduleId = c.moduleId AND m.startedAt >= :start AND m.finishedAt < :end
+    AND m.outcome IN ('SUCCEEDED','ALREADY_COMPLETED')) ORDER BY c.sortOrder"""
+
 @Dao
 interface ModuleRunDao {
-    @Query("""SELECT COUNT(*) FROM module_config c WHERE c.enabled = 1 AND NOT EXISTS (
-        SELECT 1 FROM module_run m WHERE m.moduleId = c.moduleId AND m.startedAt >= :start AND m.startedAt < :end
-        AND m.finishedAt IS NOT NULL AND m.outcome IN ('SUCCEEDED','ALREADY_COMPLETED'))""")
-    suspend fun unfinishedEnabled(start: Long, end: Long): Int
+    @Query(UNFINISHED_MODULES)
+    suspend fun unfinishedEnabled(start: Long, end: Long): List<String>
+
+    @Query(UNFINISHED_MODULES)
+    fun observeUnfinished(start: Long, end: Long): Flow<List<String>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(result: ModuleRunEntity)

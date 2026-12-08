@@ -47,16 +47,20 @@ function waitForPanel(timeoutMs, completedOnly) {
 }
 
 function respond(ctx, observed) { return ctx.response(observed.state, observed.detail, false); }
-function open() { return navigation.openXianyuPublishedItems() && foreground(); }
+function navigationFailure(ctx, stage) {
+  return ctx.response("UNKNOWN", stage, stage !== "xianyu-navigation-unsafe-or-ambiguous" && stage !== "xianyu-left-app");
+}
 function probe(ctx) {
-  if (!open()) return ctx.response("UNKNOWN","xianyu-published-page-not-found",true);
+  const stage = navigation.openXianyuPublishedItems();
+  if (stage !== "published") return navigationFailure(ctx,stage);
   return respond(ctx, waitForPanel(4400,false));
 }
 module.exports.probe = probe;
 module.exports.verify = probe;
 module.exports.execute = function(ctx) {
   if (ctx.command.readOnly) return ctx.response("FAILED","read-only-command",false);
-  if (!open()) return ctx.response("UNKNOWN","xianyu-published-page-not-found",false);
+  const stage = navigation.openXianyuPublishedItems();
+  if (stage !== "published") return navigationFailure(ctx,stage);
   const first = waitForPanel(4400,false);
   if (first.state !== "NOT_COMPLETED") return respond(ctx,first);
   sleep(120);
@@ -70,6 +74,6 @@ module.exports.execute = function(ctx) {
   if (!accepted) return ctx.response("FAILED","free-polish-tap-failed",false);
   const after = waitForPanel(5200,true);
   if (after.state !== "COMPLETED_TODAY") return ctx.response("FAILED","free-polish-result-unconfirmed",false);
-  return ctx.response("EXECUTED",after.detail);
+  return ctx.response("VERIFIED_AFTER_ACTION",after.detail);
 };
 module.exports.cleanup = function(ctx) {return ctx.response("CLEANED","no-op");};

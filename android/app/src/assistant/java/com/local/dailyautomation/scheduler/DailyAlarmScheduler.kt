@@ -55,9 +55,10 @@ class DailyAlarmScheduler(
         val now = clock.millis()
         val day = java.time.Instant.ofEpochMilli(now).atZone(zoneProvider()).toLocalDate().toString()
         val cycle = repo.getCycle(day)
+        val complete = cycle != null && repo.finishCycleIfComplete(day)
         val anchor = cycle?.reminderAnchor
-        val due = if (config?.automationEnabled == true && config.repeatReminders &&
-            cycle?.state == "WAITING_REPEAT" && !repo.enabledModulesCompletedToday()) {
+        val due = if (!complete && config?.automationEnabled == true && config.repeatReminders &&
+            cycle?.state == "WAITING_REPEAT") {
             ReminderPolicy.due(day, anchor, config.repeatMinutes, now, zoneProvider())
         } else null
         val alarm = repeatIntent(day, anchor ?: 0L)

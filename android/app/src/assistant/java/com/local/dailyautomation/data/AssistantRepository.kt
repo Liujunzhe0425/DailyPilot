@@ -3,6 +3,10 @@ package com.local.dailyautomation.data
 import android.content.Context
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.time.LocalDate
+import java.time.ZoneId
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -48,7 +52,18 @@ class AssistantRepository(
 
     suspend fun getCycle(cycleId: String): CycleEntity? = database.cycleDao().get(cycleId)
 
-    fun observePromptAllowed(id: String): Flow<Boolean> = database.cycleDao().observePromptAllowed(id)
+    private fun dayBounds(date: LocalDate): Pair<Long, Long> {
+        val zone = ZoneId.systemDefault()
+        return date.atStartOfDay(zone).toInstant().toEpochMilli() to
+            date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+
+    fun observePromptAllowed(id: String): Flow<Boolean> {
+        val (start, end) = dayBounds(LocalDate.parse(id))
+        return combine(database.cycleDao().observePromptAllowed(id), database.moduleRunDao().observeUnfinished(start, end)) {
+            allowed, remaining -> allowed && remaining.isNotEmpty()
+        }.distinctUntilChanged()
+    }
 
     suspend fun waitingForUnlock(): List<CycleEntity> = database.cycleDao().waitingForUnlock()
 
@@ -65,12 +80,37 @@ class AssistantRepository(
         else if (cycle.state == "RUNNING" && cycle.reminderAnchor != null) rearmCycle(id, now)
     }
 
-    suspend fun enabledModulesCompletedToday(): Boolean {
-        val zone = java.time.ZoneId.systemDefault()
-        val day = java.time.LocalDate.now(zone)
-        val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return database.moduleRunDao().unfinishedEnabled(start, end) == 0
+    private suspend fun remainingModules(day: LocalDate): List<String> {
+        val (start, end) = dayBounds(day)
+        return database.moduleRunDao().unfinishedEnabled(start, end)
+    }
+
+    suspend fun enabledModulesCompletedToday(): Boolean = remainingModules(LocalDate.now()).isEmpty()
+
+    suspend fun finishCycleIfComplete(id: String): Boolean = database.withTransaction {
+        val day = LocalDate.now()
+        val cycle = getCycle(id) ?: return@withTransaction false
+        if (id != day.toString() || cycle.state == "EXPIRED") return@withTransaction false
+        if (cycle.state == "COMPLETED") return@withTransaction true
+        if (remainingModules(day).isNotEmpty()) return@withTransaction false
+        markDecision(id, "ALL_COMPLETED", "COMPLETED")
+        true
+    }
+
+    suspend fun claimScheduledModules(id: String): List<String> = database.withTransaction {
+        val day = LocalDate.now()
+        val cycle = getCycle(id) ?: return@withTransaction emptyList()
+        val config = getConfig() ?: return@withTransaction emptyList()
+        if (id != day.toString() || cycle.state != "AWAITING_DECISION" || !config.automationEnabled ||
+            cycle.reminderAnchor != null && !config.repeatReminders) return@withTransaction emptyList()
+        val remaining = remainingModules(day)
+        if (remaining.isEmpty()) markDecision(id, "ALL_COMPLETED", "COMPLETED")
+        else markDecision(id, "RUN_NOW", "RUNNING")
+        remaining
+    }
+
+    suspend fun restoreFailedStart(id: String) {
+        database.cycleDao().transition(id, "RUNNING", "AWAITING_DECISION", null)
     }
 
     suspend fun claimDecisionOverlay(cycleId: String, shownAt: Long = System.currentTimeMillis()): Boolean =
@@ -99,6 +139,8 @@ class AssistantRepository(
     suspend fun latestActiveRun(): RunEntity? = database.runDao().latestActive()
 
     suspend fun allRuns(): List<RunEntity> = database.runDao().getAll()
+
+    suspend fun getRun(id: String): RunEntity? = database.runDao().get(id)
 
     suspend fun runsStartedSince(since: Long): List<RunEntity> = database.runDao().startedSince(since)
 

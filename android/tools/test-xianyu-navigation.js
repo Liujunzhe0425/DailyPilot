@@ -1,137 +1,74 @@
 "use strict";
 
 const assert = require("assert");
-const path = require("path");
 
-const selectorsPath = path.resolve(__dirname, "../app/src/assistant/assets/project/core/selectors.js");
-const navigationPath = path.resolve(__dirname, "../app/src/assistant/assets/project/core/navigation.js");
-const selectors = require(selectorsPath);
-const ocr = require("../app/src/assistant/assets/project/core/xianyu-ocr.js");
-let readable = true;
-ocr.navigationLabel = function(label) {
-  if (!readable) return null;
-  return label === "我的" ? {x:1280,y:3080} : {x:230,y:1180};
-};
 
-let now = 0;
-let activePackage = "com.miui.home";
-let page = "launcher";
-const coordinateClicks = [];
-let visibleTextCalls = 0;
-let mineReadyAt = 0;
-let mineEnteredAt = 0;
+const selectors = require("../app/src/assistant/assets/project/core/selectors.js");
+const reader = require("../app/src/assistant/assets/project/core/xianyu-ocr.js");
+const navigation = require("../app/src/assistant/assets/project/core/navigation.js");
 
-function bounds(left, top, right, bottom) {
-  return {
-    left: left, top: top, right: right, bottom: bottom,
-    width: function () { return right - left; },
-    height: function () { return bottom - top; },
-    centerX: function () { return Math.floor((left + right) / 2); },
-    centerY: function () { return Math.floor((top + bottom) / 2); }
-  };
+function line(text, left, top, right, bottom, confidence) {
+  return {text,left,top,right,bottom,confidence:confidence === undefined ? 0.80 : confidence};
 }
+// Geometry and labels from the failing trade card. The income is illustrative.
+const card = [line("我的交易 在闲鱼赚了…元",72,939,694,990), line("我发布的",119,1170,279,1212,0.66),
+  line("我卖出的",465,1170,625,1213), line("我买到的",811,1173,973,1212), line("我可卖的",1158,1173,1319,1212)];
+function frame(lines) { return {width:1440,height:3200,lines}; }
+const locate = lines => reader.navigationState(frame(lines));
+assert.deepStrictEqual(locate(card).entry,{x:199,y:1191});
+assert.deepStrictEqual(locate(card.map(l=>({...l,top:l.top+660,bottom:l.bottom+660}))).entry,{x:199,y:1851});
+assert(!locate(card.slice(0,3)).entry, "a lone neighboring shortcut is insufficient");
+assert(!locate(card.concat(line("我发布的",310,1171,440,1211))).entry);
+assert(!locate(card.map(l=>({...l,confidence:0.3}))).entry);
+assert(!locate(card.concat(line("确认支付",200,1000,500,1080))).entry);
+assert(!locate(card.slice(1)).entry);
+assert(!locate(card.map(l=>l.text==="我发布的"?{...l,text:"我发布的推广"}:l)).entry);
 
-const launcherIcon = {
-  bounds: function () { return bounds(1000, 1800, 1300, 2150); },
-  clickable: function () { return true; },
-  click: function () { activePackage = "com.taobao.idlefish"; page = "home"; return true; },
-  parent: function () { return null; },
-  desc: function () { return "闲鱼"; }
+let now, page, readyAt, available, coldMiss, entryTap, ocrCalls, profileTap;
+function reset(initial) { now=0; page=initial; readyAt=0; available=true; coldMiss=false; entryTap=0; profileTap=0; ocrCalls=0; }
+global.device={width:1440,height:3200};
+global.currentPackage=()=>page==="launcher"?"com.miui.home":"com.taobao.idlefish";
+global.sleep=ms=>{now+=ms;};
+global.home=()=>{page="launcher";};
+global.swipe=()=>true;
+function icon() {
+  return {bounds:()=>({width:()=>120,height:()=>120,left:100,top:100,right:220,bottom:220}),
+    clickable:()=>true,click:()=>{page="home";return true;},desc:()=>"闲鱼"};
+}
+global.desc=label=>({findOnce:()=>label==="闲鱼"&&page==="launcher"?icon():null});
+global.text=()=>({findOnce:()=>null});
+selectors.firstExactNode=()=>null;
+selectors.firstNodeContaining=label=>{
+  if (page==="published" && ["我发布的","今日数据","草稿","已下架"].includes(label)) return {};
+  if (page==="mine" && now>=readyAt && ["我的交易","我卖出的"].includes(label)) return {};
+  return null;
 };
-
-const publishedEntry = {
-  bounds: function () { return bounds(80, 1120, 280, 1280); },
-  clickable: function () { return true; },
-  click: function () { page = "published"; return true; },
-  parent: function () { return null; }
+selectors.nodesContaining=()=>[]; // Flutter merged all accessibility labels.
+reader.read=()=>{
+  ocrCalls++;
+  if (!available || coldMiss && ocrCalls===1) return null;
+  if (page==="home") return frame([line("首页",80,3096,170,3142),line("我的",1240,3096,1320,3142)]);
+  if (page==="mine" && now>=readyAt) return frame(card);
+  return null;
 };
-
-global.device = { width: 1440, height: 3200 };
-global.home = function () { activePackage = "com.miui.home"; page = "launcher"; };
-global.sleep = function (millis) { now += millis; };
-global.currentPackage = function () { return activePackage; };
-global.click = function (x, y) {
-  coordinateClicks.push([x, y]);
-  if (activePackage === "com.taobao.idlefish" && y >= 2969) {
-    page = "mine";
-    mineEnteredAt = now;
-  }
-  else if (page === "mine" && x < 400 && y >= 900 && y <= 1400) page = "published";
-  return true;
+global.click=(x,y)=>{
+  if (page==="home" && y>3000) {page="mine"; profileTap++; return true;}
+  if (page==="mine" && x===199 && y===1191 && now>=readyAt) {page="published"; entryTap++; return true;}
+  throw new Error("unexpected gesture "+x+","+y);
 };
-global.swipe = function () { return true; };
-global.desc = function (label) {
-  return {
-    findOnce: function () { return label === "闲鱼" && page === "launcher" ? launcherIcon : null; },
-    find: function () { return label === "闲鱼" && page === "launcher" ? [launcherIcon] : []; }
-  };
-};
-global.text = function () { return { findOnce: function () { return null; }, find: function () { return []; } }; };
-global.textContains = function (label) {
-  return {
-    findOnce: function () {
-      if (page === "mine" && now < mineReadyAt) return null;
-      if (["我发布的", "我的交易"].indexOf(label) >= 0 && (page === "mine" || page === "published")) return publishedEntry;
-      if (["在卖", "草稿", "已下架"].indexOf(label) >= 0 && page === "published") return publishedEntry;
-      return null;
-    }
-  };
-};
-global.descContains = global.textContains;
-
-const originalNow = Date.now;
-Date.now = function () { return now; };
-
-selectors.visibleTexts = function () {
-  visibleTextCalls += 1;
-  if (page === "mine") return ["我发布的"];
-  if (page === "published") return ["我发布的", "在卖", "草稿", "已下架", "今日已擦亮"];
-  // Regression condition: Flutter exposes no usable text on the homepage.
-  return [];
-};
-selectors.exactNode = function () { return null; };
-selectors.waitForAnyTextContaining = function (markers) {
-  const joined = selectors.visibleTexts().join("\n");
-  return markers.some(function (marker) { return joined.indexOf(marker) >= 0; });
-};
-
+const originalNow=Date.now;
+Date.now=()=>now;
 try {
-  delete require.cache[navigationPath];
-  const navigation = require(navigationPath);
-  assert.strictEqual(navigation.openXianyuPublishedItems(), true);
-  assert.strictEqual(page, "published");
-  assert(now < 15000, "navigation must not wait for the old 15-second homepage timeout");
-  assert(coordinateClicks.some(function (point) {
-    return point[0] === 1280 && point[1] === 3080;
-  }), "fallback must tap inside the real bottom-tab bounds");
-  assert(coordinateClicks.some(function (point) {
-    return point[0] === 230 && point[1] === 1180;
-  }), "merged semantics must use the observed published-entry label");
-  assert.strictEqual(visibleTextCalls, 0, "successful Flutter navigation must not traverse the full accessibility tree");
-  assert(now - mineEnteredAt <= 450, "loaded merged semantics must not wait 3500 ms for an exact node");
-
-  // Slow mine-page loading must hold the published-entry gesture until the
-  // real page markers arrive and remain stable; keep the full 8-second limit.
-  now = 0;
-  page = "launcher";
-  activePackage = "com.miui.home";
-  coordinateClicks.length = 0;
-  mineReadyAt = 6000;
-  assert.strictEqual(navigation.openXianyuPublishedItems(), true);
-  assert(now >= mineReadyAt + 300, "must wait for loaded, stable mine-page markers");
-  assert(now < 11000);
-
-  now = 0;
-  page = "launcher";
-  activePackage = "com.miui.home";
-  coordinateClicks.length = 0;
-  mineReadyAt = Infinity;
-  assert.strictEqual(navigation.openXianyuPublishedItems(), false);
-  assert.strictEqual(coordinateClicks.length, 1, "no published-entry tap when the mine page never loads");
-  page = "launcher"; readable = false; coordinateClicks.length = 0;
-  assert.strictEqual(navigation.openXianyuPublishedItems(), false);
-  assert.strictEqual(coordinateClicks.length, 0, "unreadable tab must not trigger blind navigation");
-  console.log("Xianyu navigation without homepage texts: PASS");
-} finally {
-  Date.now = originalNow;
-}
+  reset("launcher"); assert.strictEqual(navigation.openXianyuPublishedItems(),"published");
+  assert.strictEqual(profileTap,1); assert.strictEqual(entryTap,1); assert(now<4500);
+  reset("mine"); coldMiss=true; assert.strictEqual(navigation.openXianyuPublishedItems(),"published");
+  assert.strictEqual(profileTap,0); assert.strictEqual(entryTap,1); assert(ocrCalls>=2);
+  reset("home"); readyAt=6400; assert.strictEqual(navigation.openXianyuPublishedItems(),"published");
+  assert(now>=6400 && now<7800);
+  reset("mine"); readyAt=Infinity; assert.notStrictEqual(navigation.openXianyuPublishedItems(),"published");
+  assert.strictEqual(entryTap,0); assert.strictEqual(profileTap,0);
+  reset("published"); assert.strictEqual(navigation.openXianyuPublishedItems(),"published");
+  assert.strictEqual(ocrCalls,0); assert.strictEqual(entryTap,0);
+  reset("home"); available=false; assert.strictEqual(navigation.openXianyuPublishedItems(),"xianyu-profile-tab-not-found");
+  console.log("Xianyu profile and published navigation: PASS");
+} finally { Date.now=originalNow; }
